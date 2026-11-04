@@ -120,6 +120,9 @@ from .uninstall_dialog import UninstallDialog
 from .advanced_preset_dialog import AdvancedPresetDialog
 from .batch_settings_dialog import BatchSettingsDialog
 from .ai_dust_panel import AiDustPanel
+from ...features.dustmodules import logic as dustmods_logic
+from ...features.filmdust.engine_install import home as engine_install_home
+from .dust_modules_panel import DustGuardPanel, FilmDustPanel, IrDustPanel
 from .look_presets_panel import LookPresetsPanel
 from .watermark_variables_dialog import WatermarkVariablesDialog
 from .preset_sharing import PresetSharing
@@ -560,7 +563,7 @@ class AppWindow(QMainWindow):
             add_steppers_in(panel)   # ‹ › either side of each of its dropdowns
             if key in BLENDABLE:
                 self._add_blend_box(key, panel)
-        for panel in (self._crop_tool, self._dust_tool, self._retouch_tool, self._ai_dust_tool, self._error_marks_panel, self._flatfield_tool):
+        for panel in (self._crop_tool, self._dust_tool, self._retouch_tool, self._ai_dust_tool, self._dust_guard_tool, self._film_dust_tool, self._ir_dust_tool, self._error_marks_panel, self._flatfield_tool):
             add_steppers_in(panel)
         folded = fold.folded_state()   # the titled groups inside a module fold, as in NegPy's modules
         for scope, panel, start_closed in (("negative", self._negative_tool, ("COLOR TRIM",)), ("lablook", self._lab_look_tool, ()), ("crop", self._crop_tool, ()), ("edgebleed", self._edge_tool, ()),
@@ -1448,6 +1451,7 @@ class AppWindow(QMainWindow):
         self._negative_tool.point_dropper_toggled.connect(self._on_point_dropper_toggled)
         self._negative_tool.auto_base_requested.connect(self._on_auto_base_requested)
         self._negative_tool.roll_base_requested.connect(self._on_roll_base_requested)
+        self._negative_tool.roll_range_requested.connect(self._on_roll_range_requested)
         self._negative_tool.base_cleared.connect(lambda: self.controller.set_film_base(None))
         self.controller.film_base_changed.connect(self._sync_film_base)
         self._negative_tool.rgb_changed.connect(self.controller.set_invert_rgb)
@@ -1592,6 +1596,19 @@ class AppWindow(QMainWindow):
         self._ai_dust_tool.changed.connect(self.controller.set_ai_dust)
         self._ai_dust_tool.cancel_requested.connect(self.controller.cancel_ai_dust)
         self.controller.ai_dust_status.connect(self._refresh_ai_dust_panel)
+        self._dust_guard_tool = DustGuardPanel()
+        self._dust_guard_tool.enable_reset_button("Put Dust Guard back to its defaults: off").clicked.connect(lambda _c=False: self.controller.reset_dust_module("dustguard"))
+        self._dust_guard_tool.changed.connect(lambda on, threshold, size, lines: self.controller.set_dust_module("dustguard", on, {"threshold": threshold, "size": size, "lines": lines}))
+        self._film_dust_tool = FilmDustPanel()
+        self._film_dust_tool.enable_reset_button("Put Film Dust back to its defaults: off").clicked.connect(lambda _c=False: self.controller.reset_dust_module("filmdust"))
+        self._film_dust_tool.changed.connect(lambda on, polarity, sensitivity: self.controller.set_dust_module("filmdust", on, {"polarity": polarity, "sensitivity": sensitivity}))
+        self._film_dust_tool.cancel_requested.connect(self.controller.cancel_film_dust)
+        self._film_dust_tool.install_requested.connect(self._on_film_dust_install)
+        self._ir_dust_tool = IrDustPanel()
+        self._ir_dust_tool.enable_reset_button("Put Infrared Dust back to its defaults: off").clicked.connect(lambda _c=False: self.controller.reset_dust_module("irdust"))
+        self._ir_dust_tool.changed.connect(lambda on, threshold, grow: self.controller.set_dust_module("irdust", on, {"threshold": threshold, "grow": grow}))
+        self.controller.dust_modules_status.connect(self._refresh_dust_module_panels)
+        self.controller.image_adjusted.connect(lambda *_a: self._refresh_dust_module_panels())      # (Dust Guard says what it repaired once the picture is drawn)
 
         self._error_marks_panel = ErrorMarksPanel()
         self._error_marks_panel.set_marks_visible(app_settings.get("error_marks_visible"))
@@ -1629,7 +1646,7 @@ class AppWindow(QMainWindow):
         correction_col = QVBoxLayout(correction_content)
         correction_col.setContentsMargins(0, 0, 0, 0)
         correction_col.setSpacing(THEME.space_sm)
-        correction_widgets += [self._dust_tool, self._ai_dust_tool, self._retouch_tool, self._error_marks_panel]
+        correction_widgets += [self._dust_tool, self._ai_dust_tool, self._dust_guard_tool, self._film_dust_tool, self._ir_dust_tool, self._retouch_tool, self._error_marks_panel]
         for panel in correction_widgets:
             correction_col.addWidget(panel)
         correction_col.addStretch(1)
@@ -3653,6 +3670,7 @@ class AppWindow(QMainWindow):
         self._dust_tool.set_values(state.dust_auto, state.dust_threshold, state.dust_size, state.scratch_sensitivity)
         self._ai_dust_tool.set_values(state.ai_dust, state.ai_threshold, state.ai_grow)
         self._refresh_ai_dust_panel()
+        self._show_dust_module_values(state)
         self._image_view.set_pick_mode(False)
         self._image_view.set_tool(None)
         self._end_point_dropper()  # a new photo: no dropper left armed
@@ -3668,6 +3686,7 @@ class AppWindow(QMainWindow):
         self._crop_tool.set_fine_rotation(state.fine_rotation)
         self._crop_tool.set_distortion(state.distortion)
         self._crop_tool.set_lens_info(self.controller.lens_info())
+        self._negative_tool.set_roll_range_info(self.controller.roll_range_info())
         self._crop_tool.set_keystone(state.keystone_v, state.keystone_h)
         self._image_view.reset_crop_mode()
         self._negative_tool.reset()
@@ -4360,6 +4379,7 @@ class AppWindow(QMainWindow):
         self._crop_tool.set_fine_rotation(state.fine_rotation)
         self._crop_tool.set_distortion(state.distortion)
         self._crop_tool.set_lens_info(self.controller.lens_info())
+        self._negative_tool.set_roll_range_info(self.controller.roll_range_info())
         self._crop_tool.set_keystone(state.keystone_v, state.keystone_h)
         self._color_tool.set_values(state.saturation, state.temperature, state.tint)
         self._shadows_highlights_tool.set_values(state.shadows, state.highlights)
@@ -4388,6 +4408,7 @@ class AppWindow(QMainWindow):
         self._dust_tool.set_values(state.dust_auto, state.dust_threshold, state.dust_size, state.scratch_sensitivity)
         self._ai_dust_tool.set_values(state.ai_dust, state.ai_threshold, state.ai_grow)
         self._refresh_ai_dust_panel()
+        self._show_dust_module_values(state)
         if self._crop_tool.is_crop_active():
             self._image_view.enter_crop_mode(state.pre_crop_rgb, state.crop_rect, QCursor(Qt.CursorShape.CrossCursor))
 
@@ -4514,6 +4535,22 @@ class AppWindow(QMainWindow):
         dlg = RebateDialog(found["raw"], found["rebate"], self)
         if dlg.exec():
             self.controller.apply_suggested_film_base(found["rebate"])
+
+    def _on_roll_range_requested(self, action: str) -> None:
+        """Measure the density range of the roll's frames for the Noritsu look (Measure the Roll), or forget the folder's (Clear)."""
+        if action == "clear":
+            self.controller.clear_roll_range()
+        else:
+            found = self.controller.measure_roll_range()
+            if not found["found"]:
+                QMessageBox.information(self, "Roll density range", found["message"])
+                return
+            if found["spread"] > 0.6:
+                QMessageBox.information(
+                    self, "Roll density range",
+                    f"The range was read from {found['frames']} of the {found['checked']} frames. Their white points differ by as much as {found['spread']:.2f} in density, which is a roll of very "
+                    "different exposures: stretching them all alike will leave the thin and the dense ones noticeably apart.")
+        self._negative_tool.set_roll_range_info(self.controller.roll_range_info())
 
     def _on_roll_base_requested(self) -> None:
         """Offer one film base read from the clear border of several frames of the roll, and use it only if the user confirms."""
@@ -4810,6 +4847,35 @@ class AppWindow(QMainWindow):
     def _refresh_ai_dust_panel(self) -> None:
         self._ai_dust_tool.set_info(self.controller.ai_dust_info())
 
+    def _on_film_dust_install(self) -> None:
+        """Film Dust's Install button: find the file for this computer, say what is downloaded and from where, and only on a Yes download it."""
+        found = self.controller.film_dust_install_lookup()
+        if isinstance(found, str):
+            QMessageBox.information(self, "Film Dust engine", found)
+            return
+        ask = QMessageBox.question(
+            self, "Install the Film Dust engine",
+            f"Film Dust runs on the mini-racer package, an embedded JavaScript engine (ISC licence).\n\nEFAS will download {found.name} ({found.size_mb} MB), version {found.version}, from pypi.org and check it "
+            "against the checksum pypi.org lists. It is unpacked into EFAS's own folder (" + engine_install_home() + "); nothing is installed into Python or anywhere else, and nothing else is sent or "
+            "downloaded.\n\nContinue?")
+        if ask == QMessageBox.StandardButton.Yes:
+            self.controller.start_film_dust_install(found)
+
+    def _show_dust_module_values(self, state) -> None:
+        """Dust Guard and Film Dust show what the open photo has them set to (off, at their defaults, when it has them off)."""
+        guard = dustmods_logic.clean({"dustguard": state.dust_extra.get("dustguard") or {}})["dustguard"]
+        self._dust_guard_tool.set_values("dustguard" in state.dust_extra, guard["threshold"], guard["size"], guard["lines"])
+        film = dustmods_logic.clean({"filmdust": state.dust_extra.get("filmdust") or {}})["filmdust"]
+        self._film_dust_tool.set_values("filmdust" in state.dust_extra, film["polarity"], film["sensitivity"])
+        infrared = dustmods_logic.clean({"irdust": state.dust_extra.get("irdust") or {}})["irdust"]
+        self._ir_dust_tool.set_values("irdust" in state.dust_extra, infrared["threshold"], infrared["grow"])
+        self._refresh_dust_module_panels()
+
+    def _refresh_dust_module_panels(self) -> None:
+        self._dust_guard_tool.set_info(self.controller.dust_module_info("dustguard"))
+        self._film_dust_tool.set_info(self.controller.dust_module_info("filmdust"))
+        self._ir_dust_tool.set_info(self.controller.dust_module_info("irdust"))
+
     def _refresh_clone_marker(self) -> None:
         """The dashed circle of the clone tool: where it copies from."""
         c = self.controller
@@ -5074,12 +5140,12 @@ class AppWindow(QMainWindow):
         self._marks_timer.setInterval(60)      # (a slider sends a change at every tick: look once it has paused)
         self._marks_timer.timeout.connect(self._refresh_module_marks)
         for signal in (c.module_presets_changed, c.modules_enabled_changed, c.history_changed, c.image_adjusted, c.image_preview_changed, c.reverted, c.file_changed, c.instances_changed,
-                       c.flatfield_changed, c.ai_dust_status, c.lens_changed):
+                       c.flatfield_changed, c.ai_dust_status, c.dust_modules_status, c.lens_changed):
             signal.connect(lambda *_a: self._marks_timer.start())
 
     def _all_module_panels(self) -> dict:
         """Every module panel by its key: those with Reset and Presets, the ones with a power light, the copies, and the three (Crop & Rotate, AI Dust Detection, Flat Field) that have neither."""
-        plain = {"crop": self._crop_tool, "aidust": self._ai_dust_tool, "flatfield": self._flatfield_tool}
+        plain = {"crop": self._crop_tool, "aidust": self._ai_dust_tool, "dustguard": self._dust_guard_tool, "filmdust": self._film_dust_tool, "irdust": self._ir_dust_tool, "flatfield": self._flatfield_tool}
         return {**self._module_menus._panels, **getattr(self, "_extra_panels", {}), **plain, **getattr(self, "_instance_panels", {})}
 
     def _refresh_module_marks(self) -> None:

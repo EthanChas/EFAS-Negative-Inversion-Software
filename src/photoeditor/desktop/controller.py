@@ -3,6 +3,7 @@ import dataclasses
 import math
 import os
 import sqlite3
+import threading
 
 import cv2
 import numpy as np
@@ -119,8 +120,15 @@ from ..features.whitebalance.logic import clipping_overlay
 from ..features.datadir import BACKUP_DIR, EDITS_DB
 from .paths import app_data_dir, thumbnail_cache_dir
 from .ai_dust_worker import AiDustWorker
+from .film_dust_install import FilmDustInstall
+from .film_dust_worker import FilmDustWorker
 from .mask_blend import MaskBlender
-from .render import EditParams, _scale_rect, film_curve_wanted, RenderJob, Renderer, RenderOutput, RenderThread
+from ..features.dustguard import logic as dustguard_logic
+from ..features.dustmodules import logic as dustmods_logic
+from ..features.filmdust import logic as filmdust_logic
+from ..features.irdust import logic as irdust_logic
+from ..features.negative import noritsu, printengine
+from .render import EditParams, _scale_rect, density_settings, film_curve_wanted, noritsu_settings, RenderJob, Renderer, RenderOutput, RenderThread
 from .session import AppState, HistoryEntry, entry_from_json, entry_to_json
 
 HISTORY_LIMIT = 400   # steps kept per photo (the first one and the newest)
@@ -174,6 +182,7 @@ class AppController(QObject):
     detections_deleted_changed = pyqtSignal(int)
     tag_dictionary_changed = pyqtSignal()
     ai_dust_status = pyqtSignal()
+    dust_modules_status = pyqtSignal()      # Dust Guard / Film Dust: what the panels show changed (an analysis began, moved on, ended)
     clone_source_changed = pyqtSignal()
     negative_state_changed = pyqtSignal()
     film_base_changed = pyqtSignal()
@@ -254,10 +263,26 @@ class AppController(QObject):
         self._renderer = Renderer()
         self._pick_renderers: list[Renderer] = []      # the two prints of a Pick Better round are rendered on their own (see pick_better_render)
         self._renderer.ai_prob_lookup = self._ai_prob_for
+        self._roll_ranges: dict[str, object] = {}      # folder -> the roll's measured (Dmin, Dmax) for the Noritsu look, read on the window's thread so the renderer's thread only looks it up
+        self._renderer.roll_range_lookup = self._roll_range_for
         self._ai_probs: dict[tuple, object] = {}
         self._ai_worker = None
         self._ai_progress = (0, 0)
         self._ai_error = ""
+        self._fd_masks: dict[tuple, object] = {}      # Film Dust: what the engine found, by (path, inverted, mono, polarity, sensitivity)
+        self._fd_worker = None
+        self._fd_progress = (0.0, "")
+        self._fd_error = ""
+        self._fd_install = None          # the worker putting the engine's package on this computer (the panel's Install button)
+        self._fd_install_progress = (0, 0, "")
+        self._fd_install_error = ""
+        self._renderer.film_dust_lookup = self._fd_mask_for
+        self._ir_present = False          # the open photo is an RGB TIFF with an infrared channel (read from its header when it is opened)
+        self._ir_scanner = ""            # the known scanner its file says it came from (features/irdust PROFILES)
+        self._ir_plane: tuple | None = None       # (path, the channel), loaded the first time it is wanted
+        self._ir_results: dict[tuple, object] = {}       # (path, threshold, grow) -> irdust.IrResult
+        self._ir_lock = threading.Lock()
+        self._renderer.ir_dust_lookup = self._ir_mask_for
         self._gen = 0
         self._thread = RenderThread(self._renderer, lambda gen: gen == self._gen)
         self._thread.rendered.connect(self._on_rendered)
@@ -301,6 +326,12 @@ class AppController(QObject):
         if self._ai_worker is not None:
             self._ai_worker.cancel()
             self._ai_worker.wait(15000)
+        if self._fd_worker is not None:
+            self._fd_worker.cancel()
+            self._fd_worker.wait(15000)
+        if self._fd_install is not None:
+            self._fd_install.cancel()
+            self._fd_install.wait(15000)
         self._thread.stop()
 
     def open_folder(self, folder: str) -> None:
@@ -361,6 +392,7 @@ class AppController(QObject):
         self.state.retouch = rt_logic.Settings.from_dict(saved.get("retouch")).to_dict() if saved.get("retouch") else {}
         self.state.instances = inst_logic.clean(saved.get("instances"))
         self.state.lens_corr = lens_logic.clean_corr(saved.get("lens_corr"))
+        self.state.dust_extra = dustmods_logic.clean(saved.get("dust_extra"))
         self.state.retouch_view = ""
         self.state.ai_dust = bool(saved.get("ai_dust", False))
         self.state.ai_threshold = float(saved.get("ai_threshold", 0.3))
@@ -642,11 +674,21 @@ class AppController(QObject):
             self._ai_worker.cancel()
             self._ai_worker = None
         self._ai_error = ""
+        if self._fd_worker is not None:
+            self._fd_worker.cancel()
+            self._fd_worker = None
+        self._fd_error = ""
+        self._fd_progress = (0.0, "")
         self._retouch_order = []
         self._last_logged_metering = self.state.metering
         self._renderer.reset()
         self._load_flatfield(path)
         self._load_lens_shot(path)
+        self._refresh_roll_range()
+        self._read_ir_header(path)
+        if saved is None:
+            self._default_ir_dust()
+            self._default_lens_vignetting()
         self._load_roll(path)
         self.state.film_base = edit_store.effective_film_base(self._db, path)
         self._load_linear_refs(path)
@@ -705,6 +747,7 @@ class AppController(QObject):
     def _submit(self, *, full: bool, live=None, hq: bool = False, hq_only: bool = False) -> None:
         """Queues a render on the worker thread (never blocks)."""
         self._ai_check()
+        self._fd_check()
         self._gen += 1
         job = RenderJob(
             gen=self._gen,
@@ -725,7 +768,7 @@ class AppController(QObject):
         """Whether the render also makes the picture of what dust detection marks: to show (Show Detections), or because dust removal is on and the Masks panel's Dust Detection folder lists what it found
         (with removal off the detection is only run for Show Detections, as it costs a pass over the picture)."""
         s = self.state
-        return bool(s.show_detections or (s.dust_auto and "dust" not in s.modules_off) or s.ai_dust)
+        return bool(s.show_detections or (s.dust_auto and "dust" not in s.modules_off) or s.ai_dust or s.dust_extra)
 
     def _preview(self, live) -> None:
         """A cheap in-progress drag tick: image only, no histogram/stats."""
@@ -788,6 +831,7 @@ class AppController(QObject):
         and state.pre_crop_rgb right away. If HQ is on, the full-resolution
         pass is queued behind it."""
         self._ai_check()
+        self._fd_check()
         self._gen += 1
         gen = self._gen
         params = EditParams.from_state(self.state)
@@ -943,6 +987,22 @@ class AppController(QObject):
         shot = lens_logic.shot_from_exif(read_exif_from_file(path)) if path else lens_logic.Shot()
         self.state.lens_shot = shot.as_tuple()
         self.lens_changed.emit()
+
+    def _default_lens_vignetting(self) -> None:
+        """A photo opened for the first time starts with "Correct vignetting" on when its lens has a profile that knows its vignetting at the focal length and aperture it was shot at (a photo with
+        saved edits keeps its own choice, and a flat field, which has the vignetting in it already, makes the correction moot)."""
+        if self._ff is not None or not self.state.lens_shot or self.state.lens_corr:
+            return
+        profile, _why = lens_logic.profile_of(lens_logic.Shot(*self.state.lens_shot))
+        if profile is None:
+            return
+        try:
+            has_data = lens_logic.vignetting_gain(profile, self.state.lens_shot, lens_logic.DEFAULT_DISTANCE, 600, 400) is not None
+        except Exception:
+            has_data = False
+        if has_data:
+            self.state.lens_corr = lens_logic.clean_corr({"vignetting": True})
+            self.lens_changed.emit()
 
     def lens_info(self) -> dict:
         """For the Crop & Rotate panel: whether the database is installed, the profile found for the open photo (and why not, when none), and the corrections switched on."""
@@ -2701,6 +2761,230 @@ class AppController(QObject):
             self._last_logged_ai = (bool(on), round(threshold, 4), int(grow))
             self._log(f"AI dust removal {'on' if on else 'off'}" + (f" (threshold {threshold:.2f}, grow {int(grow)})" if on else ""))
 
+    # ------------------------------------------------------------ Dust Guard and Film Dust (features/dustguard, features/filmdust, features/dustmodules)
+    def _read_ir_header(self, path: str) -> None:
+        """Does the photo carry an infrared channel, and from which scanner (the header only: the channel itself is read when it is first wanted)."""
+        self._ir_present = irdust_logic.has_infrared(path)
+        self._ir_scanner = irdust_logic.scanner_of(path) if self._ir_present else ""
+        with self._ir_lock:
+            self._ir_plane = None
+            self._ir_results.clear()
+
+    def _default_ir_dust(self) -> None:
+        """A photo opened for the first time that carries an infrared channel starts with Infrared Dust on: the scanner saved the channel to be used for this."""
+        if self._ir_present and not self.state.dust_extra:
+            self.state.dust_extra = dustmods_logic.clean({"irdust": {}})
+
+    def _ir_mask_for(self, token, threshold: float, grow: int):
+        """What the renderer asks: the mask of what the photo's infrared channel says is dust, or None (no channel, nothing marked, or the channel is the picture). Made once per setting."""
+        if not isinstance(token, str):
+            return None
+        key = (token, threshold, grow)
+        with self._ir_lock:
+            found = self._ir_results.get(key)
+            if found is None:
+                if self._ir_plane is None or self._ir_plane[0] != token:
+                    self._ir_plane = (token, irdust_logic.load_infrared(token))
+                plane = self._ir_plane[1]
+                if plane is None:
+                    return None
+                rgb = self.state.original_rgb if self.state.image_path == token else None
+                found, _k = irdust_logic.analyse(plane, irdust_logic.grey_of(rgb) if rgb is not None else None, threshold, grow)
+                self._ir_results[key] = found
+                while len(self._ir_results) > 3:
+                    self._ir_results.pop(next(iter(self._ir_results)))
+        return found.mask
+
+    def dust_module_settings(self, key: str) -> dict | None:
+        """The settings of a module that is on, or None when it is off."""
+        return self.state.dust_extra.get(key)
+
+    def set_dust_module(self, key: str, on: bool, settings: dict | None = None) -> None:
+        """Switch Dust Guard or Film Dust on or off, and set it."""
+        s = self.state
+        if s.preview_rgb is None or key not in dustmods_logic.KEYS:
+            return
+        extra = dict(s.dust_extra)
+        if on:
+            extra[key] = {**(extra.get(key) or {}), **(settings or {})}
+        else:
+            extra.pop(key, None)
+        extra = dustmods_logic.clean(extra)
+        if extra == s.dust_extra:
+            return
+        before = s.dust_extra.get(key)
+        s.dust_extra = extra
+        if key == "filmdust" and not on:
+            self.cancel_film_dust()
+        self._settle()
+        self.dust_modules_status.emit()
+        now = extra.get(key)
+        if now != before:
+            title = dustmods_logic.TITLES[key]
+            if now is None:
+                self._log(f"{title} off")
+            elif before is None:
+                self._log(f"{title} on")
+            else:
+                self._log(f"{title}: " + ", ".join(f"{k} {v}" for k, v in now.items() if before.get(k) != v))
+
+    def reset_dust_module(self, key: str) -> bool:
+        """A module put back to its defaults: off."""
+        extra = {k: v for k, v in self.state.dust_extra.items() if k != key}
+        return self.reset_fields({"dust_extra": extra}, f"Reset {dustmods_logic.TITLES[key]}")
+
+    def dust_module_info(self, key: str) -> dict:
+        """What the panel shows. Dust Guard: {"state": "off"|"waiting"|"ready", "repaired": {...}, "left": {...}}. Film Dust: {"state": "off"|"missing"|"error"|"waiting"|"running"|"ready",
+        "fraction", "words", "healed", "left_alone", "polarity", "note", "error"}."""
+        s = self.state
+        if key == "dustguard":
+            if "dustguard" not in s.dust_extra:
+                return {"state": "off"}
+            seen = dustguard_logic.LAST.get(s.image_path)
+            return {"state": "ready" if seen is not None else "waiting", "repaired": seen[0] if seen else {}, "left": seen[1] if seen else {}}
+        if key == "irdust":
+            info = {"state": "off", "scanner": irdust_logic.scanner_name(self._ir_scanner)}
+            if not self._ir_present:
+                info["state"] = "none"
+            elif "irdust" in s.dust_extra:
+                f = s.dust_extra["irdust"]
+                found = self._ir_results.get((s.image_path, f["threshold"], f["grow"]))
+                info.update(state="waiting" if found is None else ("picture" if found.picture else "ready"), marked=0.0 if found is None else found.marked)
+            return info
+        info = {"state": "off", "fraction": self._fd_progress[0], "words": self._fd_progress[1], "error": self._fd_error}
+        if self._fd_install is not None and self._fd_install.isRunning():
+            done, total, words = self._fd_install_progress
+            info.update(state="installing", fraction=(done / total) if total else 0.0, words=words)
+        elif not filmdust_logic.available():
+            info.update(state="missing", install_error=self._fd_install_error)
+        elif "filmdust" not in s.dust_extra:
+            info["state"] = "off"
+        elif self._fd_error:
+            info["state"] = "error"
+        elif self._fd_worker is not None and self._fd_worker.isRunning():
+            info["state"] = "running"
+        elif self._fd_key() in self._fd_masks:
+            stats = self._fd_masks[self._fd_key()].stats
+            info.update(state="ready", healed=int(stats.get("healed", 0)), left_alone=int(stats.get("left_alone", 0)), polarity=list(stats.get("polarity") or []),
+                        note=str(stats.get("worked_on", "")), small_scan=stats.get("small_scan"))
+        else:
+            info["state"] = "waiting"
+        return info
+
+    def _fd_key(self) -> tuple | None:
+        s = self.state
+        if s.image_path is None or "filmdust" not in s.dust_extra:
+            return None
+        f = s.dust_extra["filmdust"]
+        return (s.image_path, bool(s.negative_inverted), s.film_type == "bw", f["polarity"], f["sensitivity"])
+
+    def _fd_mask_for(self, token, inverted: bool, mono: bool, polarity: str, sensitivity: float):
+        """What the renderer asks: the mask the engine found for the photo, or None while there is none yet."""
+        found = self._fd_masks.get((token, bool(inverted), bool(mono), polarity, sensitivity))
+        return None if found is None else found.mask
+
+    def _fd_check(self) -> None:
+        """Make sure the open photo has its Film Dust analysis when the module is on: from memory, from the disk cache, or by starting the worker."""
+        s = self.state
+        key = self._fd_key()
+        if key is None or s.original_rgb is None or key in self._fd_masks or not filmdust_logic.available():
+            return
+        if self._fd_worker is not None and self._fd_worker.isRunning():
+            if (self._fd_worker.path, self._fd_worker.inverted, self._fd_worker.mono, self._fd_worker.polarity, self._fd_worker.sensitivity) == key:
+                return
+            self._fd_worker.cancel()
+        cached = filmdust_logic.load_cached(*key)
+        if cached is not None and cached.mask.shape == s.original_rgb.shape[:2]:
+            self._fd_store(key, cached)
+            return
+        self._fd_error = ""
+        self._fd_progress = (0.0, "")
+        worker = FilmDustWorker(s.image_path, s.original_rgb, key[1], key[2], key[3], key[4])
+        worker.progress.connect(self._on_fd_progress)
+        worker.finished_ok.connect(self._on_fd_finished)
+        worker.failed.connect(self._on_fd_failed)
+        self._fd_worker = worker
+        worker.start()
+        self.dust_modules_status.emit()
+
+    def _fd_store(self, key: tuple, analysis) -> None:
+        self._fd_masks[key] = analysis
+        while len(self._fd_masks) > 2:
+            self._fd_masks.pop(next(iter(self._fd_masks)))
+
+    def _on_fd_progress(self, fraction: float, words: str) -> None:
+        self._fd_progress = (fraction, words)
+        self.dust_modules_status.emit()
+
+    def _on_fd_finished(self, worker) -> None:
+        key = (worker.path, worker.inverted, worker.mono, worker.polarity, worker.sensitivity)
+        self._fd_store(key, worker.analysis)
+        if self._fd_worker is worker:
+            self._fd_worker = None
+        self._fd_progress = (0.0, "")
+        if key == self._fd_key():
+            self._settle()
+            stats = worker.analysis.stats
+            self.notice.emit(f"Film Dust analysis done: {int(stats.get('healed', 0))} marks to repair, {int(stats.get('left_alone', 0))} left alone")
+        self.dust_modules_status.emit()
+
+    def _on_fd_failed(self, worker, message: str) -> None:
+        if self._fd_worker is worker:
+            self._fd_worker = None
+        self._fd_error = message
+        self.dust_modules_status.emit()
+
+    def film_dust_install_lookup(self):
+        """Ask PyPI which file of the engine's package is for this computer: the Wheel (name, size_mb, url...) or, when that cannot be done, a sentence saying why."""
+        from ..features.filmdust import engine_install
+
+        def look():
+            try:
+                return engine_install.find_wheel()
+            except engine_install.InstallError as exc:
+                return str(exc)
+
+        return run_blocking(look)
+
+    def start_film_dust_install(self, wheel) -> None:
+        """Download and unpack the engine's package, in the background; the panel shows how far it is, and Film Dust starts looking at the photo when it is done."""
+        if self._fd_install is not None and self._fd_install.isRunning():
+            return
+        self._fd_install_error = ""
+        self._fd_install_progress = (0, wheel.size, "Starting")
+        worker = FilmDustInstall(wheel)
+        worker.progress.connect(self._on_fd_install_progress)
+        worker.finished_ok.connect(self._on_fd_install_done)
+        worker.failed.connect(self._on_fd_install_failed)
+        self._fd_install = worker
+        worker.start()
+        self.dust_modules_status.emit()
+
+    def _on_fd_install_progress(self, done: int, total: int, words: str) -> None:
+        self._fd_install_progress = (done, total, words)
+        self.dust_modules_status.emit()
+
+    def _on_fd_install_done(self) -> None:
+        self._fd_install = None
+        self._fd_install_error = ""
+        self.notice.emit("The film dust engine is installed")
+        self._fd_check()
+        self.dust_modules_status.emit()
+
+    def _on_fd_install_failed(self, message: str) -> None:
+        self._fd_install = None
+        self._fd_install_error = "" if message == "Cancelled." else message      # (stopping it is not a failure to report)
+        self.dust_modules_status.emit()
+
+    def cancel_film_dust(self) -> None:
+        if self._fd_install is not None:
+            self._fd_install.cancel()
+        if self._fd_worker is not None:
+            self._fd_worker.cancel()
+            self._fd_worker = None
+        self._fd_progress = (0.0, "")
+        self.dust_modules_status.emit()
+
     def set_clone_source(self, x: float, y: float) -> None:
         """The clone tool's source: a point in the displayed image (pixels)."""
         if self.state.preview_rgb is None or self.state.image_rgb is None:
@@ -3386,6 +3670,7 @@ class AppController(QObject):
             retouch=copy.deepcopy(s.retouch),
             instances=copy.deepcopy(s.instances),
             lens_corr=copy.deepcopy(s.lens_corr),
+            dust_extra=copy.deepcopy(s.dust_extra),
             film_type=s.film_type,
             invert_r=s.invert_r,
             invert_g=s.invert_g,
@@ -3521,6 +3806,7 @@ class AppController(QObject):
             "retouch": s.retouch,
             "instances": s.instances,
             "lens_corr": s.lens_corr,
+            "dust_extra": s.dust_extra,
             "ai_dust": s.ai_dust,
             "ai_threshold": s.ai_threshold,
             "ai_grow": s.ai_grow,
@@ -3598,6 +3884,7 @@ class AppController(QObject):
         self.state.retouch = {}
         self.state.instances = {}
         self.state.lens_corr = {}
+        self.state.dust_extra = {}
         self.state.retouch_view = ""
         self.state.ai_dust = False
         self.state.ai_threshold = aidust.DEFAULT_THRESHOLD
@@ -3808,6 +4095,7 @@ class AppController(QObject):
         s.retouch = copy.deepcopy(entry.retouch)
         s.instances = copy.deepcopy(entry.instances)
         s.lens_corr = copy.deepcopy(entry.lens_corr)
+        s.dust_extra = copy.deepcopy(entry.dust_extra)
         self.lens_changed.emit()
         self._last_logged_ai = (entry.ai_dust, round(entry.ai_threshold, 4), entry.ai_grow)
         s.film_type = entry.film_type
@@ -4007,6 +4295,8 @@ class AppController(QObject):
             return bool(s.crop_rect is not None or s.rotation_quarter_turns or s.flip_h or s.flip_v or s.fine_rotation or s.distortion or s.keystone_v or s.keystone_h or s.lens_corr)
         if key == "aidust":
             return bool(s.ai_dust)
+        if key in dustmods_logic.KEYS:
+            return key in s.dust_extra
         if key == "flatfield":
             return self._ff is not None
         if key not in PANEL_MODULES:
@@ -5187,6 +5477,75 @@ class AppController(QObject):
         if raw is None or raw.shape[:2] != framed.shape[:2]:
             return {"error": "The scan view does not match the measurement."}
         return {"framed": framed, "floor": self._linear[1].info.floor(), "clear": tuple(self.state.linear_clear[0]), "raw": raw}
+
+    # ------------------------------------------------------------ the roll's density range for the Noritsu look (features/negative/rollrange.py)
+    def _refresh_roll_range(self) -> None:
+        path = self.state.image_path
+        if path is not None:
+            folder = edit_store.folder_key(path)
+            self._roll_ranges[folder] = edit_store.get_roll_range(self._db, folder)
+
+    def _roll_range_for(self, token):
+        """What the renderer asks: the open photo's folder's (Dmin, Dmax), or None when none was measured."""
+        return self._roll_ranges.get(edit_store.folder_key(token)) if isinstance(token, str) else None
+
+    def roll_range_info(self) -> dict:
+        path = self.state.image_path
+        if path is None:
+            return {"stored": False, "frames": 0}
+        folder = edit_store.folder_key(path)
+        stored = self._roll_ranges.get(folder)
+        return {"stored": stored is not None, "frames": edit_store.get_roll_range_frames(self._db, folder) if stored is not None else 0}
+
+    def measure_roll_range(self, max_frames: int = 24) -> dict:
+        """Measure the Dmin and Dmax of up to `max_frames` frames of the open photo's folder (spread along it) exactly as the Noritsu look measures a picture, and keep their median for
+        the folder. -> {"found": True, "frames", "checked", "spread"} or {"found": False, "message"}."""
+        from ..features.negative import rollrange
+
+        s = self.state
+        if s.image_path is None:
+            return {"found": False, "message": "Open a photo first."}
+        folder = edit_store.folder_key(s.image_path)
+        paths = list_images_in_folder(os.path.dirname(s.image_path)) or [s.image_path]
+        if len(paths) > max_frames:
+            paths = [paths[round(i * (len(paths) - 1) / (max_frames - 1))] for i in range(max_frames)]
+        metering = dataclasses.replace(EditParams.from_state(s).metering, nor_roll_range=False)
+        settings = noritsu_settings(metering)
+        density_cfg = density_settings(metering)
+        mono = s.film_type == "bw"
+
+        def read():
+            readings = []
+            for path in paths:
+                try:
+                    frame = make_preview_rgb(load_image_rgb(path), 1200)
+                    if mono:
+                        gray = (0.299 * frame[..., 0] + 0.587 * frame[..., 1] + 0.114 * frame[..., 2]).astype(frame.dtype)
+                        frame = np.repeat(gray[..., None], 3, axis=2)
+                    density = noritsu.analysis_density(printengine.density_codes(frame, density_cfg), None, printengine.DENSITY_SCALE)
+                    plan = noritsu.plan_from_density(density, settings, border=True, film=None)
+                    readings.append((tuple(float(v) for v in plan.dmin), tuple(float(v) for v in plan.dmax)))
+                except Exception as exc:
+                    applog.logger().warning("Roll density range: %s: %s", os.path.basename(path), exc)
+            return rollrange.estimate(readings, len(paths)), len(paths)
+
+        found, checked = run_blocking(read)
+        if found is None:
+            return {"found": False, "message": f"Fewer than {rollrange.MIN_FRAMES} of this folder's {checked} frames could be measured, so there is no roll to take a range from."}
+        edit_store.set_roll_range(self._db, folder, found.dmin, found.dmax, found.frames)
+        self._refresh_roll_range()
+        self._settle()
+        self._log(f"Roll density range measured from {found.frames} frames")
+        return {"found": True, "frames": found.frames, "checked": found.checked, "spread": found.spread}
+
+    def clear_roll_range(self) -> None:
+        path = self.state.image_path
+        if path is None:
+            return
+        edit_store.delete_roll_range(self._db, edit_store.folder_key(path))
+        self._refresh_roll_range()
+        self._settle()
+        self._log("Roll density range cleared")
 
     def suggest_roll_base(self, max_frames: int = 12) -> dict:
         """Read the open photo's roll as a whole: the clear border of up to `max_frames` of its frames (spread along the folder), combined into one film base.

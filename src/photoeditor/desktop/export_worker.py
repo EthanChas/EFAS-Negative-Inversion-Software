@@ -374,6 +374,42 @@ def conversion_record(path: str, conn, dest: str, options, kind: str, notes: lis
     return build_record(photoeditor.__version__, path, dest, kind, options.to_dict(), state if state is not None else edit_store.load_edit_state(conn, path), inv, film_base, profile, scan, notes)
 
 
+def _film_dust_for(renderer, params, path: str, full) -> None:
+    """A photo with Film Dust on is given the engine's mask: from the cache when the photo was looked at in the editor, else by running the engine on it now (minutes for a big scan)."""
+    from ..features.dustmodules import logic as dustmods
+    from ..features.filmdust import logic as filmdust
+
+    if dustmods.entry(params.dust_extra, "filmdust") is None or not filmdust.available():
+        return
+
+    def lookup(token, inverted, mono, polarity, sensitivity):
+        found = filmdust.analysis_of(path, full, inverted, mono, polarity, sensitivity)
+        return None if found is None else found.mask
+
+    renderer.film_dust_lookup = lookup
+
+
+def _ir_dust_for(renderer, params, path: str, full) -> None:
+    """A photo with Infrared Dust on is given the mask of its own infrared channel (read from the file, so a photo that is not open is cleaned too)."""
+    from ..features.dustmodules import logic as dustmods
+    from ..features.irdust import logic as irdust
+
+    if dustmods.entry(params.dust_extra, "irdust") is None:
+        return
+    plane = irdust.load_infrared(path)
+    if plane is None:
+        return
+    grey = irdust.grey_of(full)
+    seen: dict = {}
+
+    def lookup(token, threshold, grow):
+        if (threshold, grow) not in seen:
+            seen[(threshold, grow)] = irdust.analyse(plane, grey, threshold, grow)[0].mask
+        return seen[(threshold, grow)]
+
+    renderer.ir_dust_lookup = lookup
+
+
 def render_full_resolution(path: str, conn, state: dict | None = None, deep: bool = False) -> "tuple":
     """-> (pixels at the original resolution with the photo's saved edits (or the given virtual copy's) applied, EXIF bytes or None). With deep=True the
     pixels are 16-bit when the photo allows it (see Renderer.render)."""
@@ -384,6 +420,10 @@ def render_full_resolution(path: str, conn, state: dict | None = None, deep: boo
     renderer = Renderer()
     if params.ai_dust:
         renderer.ai_prob_lookup = lambda token, inverted, mono: aidust.probability(path, full, inverted, mono)
+    if params.metering.nor_roll_range:
+        renderer.roll_range_lookup = lambda token: edit_store.get_roll_range(conn, edit_store.folder_key(path))
+    _film_dust_for(renderer, params, path, full)
+    _ir_dust_for(renderer, params, path, full)
     image, _pre, _stats, _overlay = renderer.render(
         full, params, path, preview.shape[1], live=None, want_stats=False, overlay=False, flatfield=flatfield, deep=deep
     )
@@ -423,6 +463,10 @@ def render_slide(path: str, conn, max_dim: int, edited: bool = True):
     renderer = Renderer()
     if params.ai_dust:
         renderer.ai_prob_lookup = lambda token, inverted, mono: aidust.probability(path, full, inverted, mono)
+    if params.metering.nor_roll_range:
+        renderer.roll_range_lookup = lambda token: edit_store.get_roll_range(conn, edit_store.folder_key(path))
+    _film_dust_for(renderer, params, path, full)
+    _ir_dust_for(renderer, params, path, full)
     image, _pre, _stats, _overlay = renderer.render(small, params, path, preview.shape[1], live=None, want_stats=False, overlay=False, flatfield=flatfield)
     return to_uint8(image)
 

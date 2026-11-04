@@ -1,10 +1,11 @@
 # Where each module comes from
 
-Every module's header says where it comes from, in brackets after its name: **(darktable)**, **(NegPy)**, **(EFAS)** or, for the two modules that have a part of each, **(NegPy & EFAS)**. It is the honest label for a project that is built from other people's work: the interface and the layout of the modules follow darktable's as a whole, but this table is about the *module itself*.
+Every module's header says where it comes from, in brackets after its name: **(darktable)**, **(NegPy)**, **(EFAS)**, **(Magnus.H)** or, for the two modules that have a part of each, **(NegPy & EFAS)**. It is the honest label for a project that is built from other people's work: the interface and the layout of the modules follow darktable's as a whole, but this table is about the *module itself*.
 
 - **(darktable)**: the module is ported from, or follows closely, darktable's own module of that kind.
 - **(NegPy)**: the module is ported from, or adapted from, NegPy's (GPL-3.0).
 - **(NegPy & EFAS)**: Negative and Sharpening. Negative's **NegPy Conversion** is ported from NegPy; its **Original** conversion was made for EFAS. Sharpening's four methods are NegPy's; what EFAS built round them is its own.
+- **(Magnus.H)**: Film Dust only. It runs the dust finder of Magnus Holmes's film dust plugin (MIT) as it is, so its header names him and not EFAS.
 - **(EFAS)**: the module was made for EFAS. It may look like darktable's (all of them are laid out the way darktable lays modules out), but its logic is EFAS's own.
 
 The tag is only in the header. The module's own title (which picks its icon and colour, and which Find, the Classroom and the history use) is unchanged, so nothing that looks a module up by name is affected. A copy of a module (multiple instances) carries the tag of the module it was copied from.
@@ -30,6 +31,9 @@ The tag is only in the header. The module's own title (which picks its icon and 
 | Halation, Grain Sharpening, Edge Bleed, Edge Color, Lab Look, Finishing | EFAS | Made for EFAS, from its own research |
 | Canister Watermark | EFAS | EFAS's original watermarking (a 3D film canister, the camera and lens text and the old text mark), kept as a module of its own beside darktable's Watermark |
 | AI Dust Detection | EFAS | A small neural network (FilmDefectNet, the author's own) |
+| Dust Guard | EFAS | Made for EFAS, after the idea in negaflow's GrainMend of judging each mark by its shape (no code from it) |
+| Infrared Dust | EFAS | Made for EFAS: a scanner's infrared channel as a dust mask (the idea is that of Digital ICE and iSRD; no code of them or of any scanner software) |
+| Film Dust | Magnus.H | The dust finder of Magnus Holmes's film dust plugin, run unchanged (MIT); EFAS repairs what it finds |
 | Error marking | EFAS | Made for EFAS |
 | Crop & Rotate | EFAS | Made for EFAS; only the composition guides' geometry is ported from NegPy |
 

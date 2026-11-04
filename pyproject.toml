@@ -16,6 +16,7 @@ dependencies = [
     "tifffile>=2023.1",
     "lupa>=2.0",
     "wgpu>=0.32",
+    "mini-racer>=0.12",          # an embedded V8, to run the film dust engine (features/filmdust) as it is; without it that module says so and the rest works
     "send2trash>=1.8; sys_platform != 'win32'",
 ]
 

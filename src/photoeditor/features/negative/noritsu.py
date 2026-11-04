@@ -80,6 +80,8 @@ class Settings:
     auto_wb: bool = True
     wb_warmth: float = 0.0           # with the automatic white balance off: -1 (cooler, bluer) to 1 (warmer, yellower)
     wb_tint: float = 0.0             # with it off: -1 (greener) to 1 (more magenta)
+    roll_dmin: tuple | None = None   # a whole roll's Dmin and Dmax (rollrange.py), used in place of the picture's own when given; None leaves the conversion as it was
+    roll_dmax: tuple | None = None
 
     def effective(self) -> "Settings":
         """Lab mode overrides the tone settings, as cli.run_one does."""
@@ -587,6 +589,8 @@ def plan_from_density(density: np.ndarray, settings: Settings, border: bool = Tr
     dmax = estimate_dmax(density, s.dmax_pct, mask_dmax if mask_dmax.any() else None)
     dmin = np.asarray(dmin, dtype=np.float32)
     dmax = np.asarray(dmax, dtype=np.float32)
+    if s.roll_dmin is not None and s.roll_dmax is not None and film is None:      # (a film curve works in its own units: the roll's range is of the plain density)
+        dmin, dmax = np.asarray(s.roll_dmin, dtype=np.float32), np.asarray(s.roll_dmax, dtype=np.float32)
     if film is not None:
         dmin, dmax = film.values(dmin), film.values(dmax)
         density = film.remap(density)

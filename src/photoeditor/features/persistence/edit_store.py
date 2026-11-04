@@ -210,7 +210,7 @@ CREATE TABLE IF NOT EXISTS folder_linear_ref (
     PRIMARY KEY (folder, kind)
 )
 """
-LINEAR_REF_KINDS = ("base", "clear")
+LINEAR_REF_KINDS = ("base", "clear", "roll_dmin", "roll_dmax")      # (the last two are not linear sensor units but a roll's density range, one per colour: features/negative/rollrange.py)
 
 _INVERSION_SCHEMA = """
 CREATE TABLE IF NOT EXISTS photo_inversion (
@@ -417,6 +417,7 @@ _MIGRATIONS = (
     ("retouch", "TEXT", "'{}'"),
     ("instances", "TEXT", "'{}'"),
     ("lens_corr", "TEXT", "'{}'"),
+    ("dust_extra", "TEXT", "'{}'"),
 )
 
 _FIELDS = (
@@ -619,6 +620,7 @@ _FIELDS = (
     ("retouch", "json"),
     ("instances", "json"),
     ("lens_corr", "json"),
+    ("dust_extra", "json"),
 )
 
 
@@ -689,7 +691,7 @@ def _decode(value, kind: str, field: str):
 
 def save_edit_state(conn: sqlite3.Connection, path: str, state: dict) -> None:
     names = [name for name, _ in _FIELDS]
-    state = {"module_presets": {}, "dust_excluded": [], "error_marks": [], "modules_off": [], "masks": {}, "blends": {}, "retouch": {}, "instances": {}, "lens_corr": {}, **state}
+    state = {"module_presets": {}, "dust_excluded": [], "error_marks": [], "modules_off": [], "masks": {}, "blends": {}, "retouch": {}, "instances": {}, "lens_corr": {}, "dust_extra": {}, **state}
     values = [_encode(state[name], kind) for name, kind in _FIELDS]
     marks = ", ".join("?" * (len(names) + 1))
     updates = ", ".join(f"{name}=excluded.{name}" for name in names)
@@ -971,7 +973,7 @@ def forget_sharpness_grades(conn: sqlite3.Connection, paths: list[str]) -> None:
 
 def state_to_json(state: dict) -> str:
     """An edit state (as AppController._edit_state_dict builds it) as one JSON text, each field encoded the way its column is."""
-    state = {"module_presets": {}, "dust_excluded": [], "error_marks": [], "modules_off": [], "masks": {}, "blends": {}, "retouch": {}, "instances": {}, "lens_corr": {}, **state}
+    state = {"module_presets": {}, "dust_excluded": [], "error_marks": [], "modules_off": [], "masks": {}, "blends": {}, "retouch": {}, "instances": {}, "lens_corr": {}, "dust_extra": {}, **state}
     return json.dumps({name: _encode(state[name], kind) for name, kind in _FIELDS if name in state})
 
 
@@ -1337,7 +1339,7 @@ def tag_counts(conn: sqlite3.Connection) -> list[tuple[str, int]]:
 _UNTOUCHED = {
     "exposure_ev": 0.0, "rotation_quarter_turns": 0, "flip_h": False, "flip_v": False, "crop_rect": None, "saturation": 0.0,
     "temperature": 0.0, "tint": 0.0, "shadows": 0.0, "highlights": 0.0, "sharpen_amount": 0.0, "dust_auto": False,
-    "scratch_lines": [], "heal_strokes": [], "clone_strokes": [], "dust_excluded": [], "error_marks": [], "modules_off": [], "masks": {}, "blends": {}, "retouch": {}, "instances": {}, "lens_corr": {}, "ai_dust": False, "marks": {}, "film_type": "auto", "invert_r": 0.0, "invert_g": 0.0, "invert_b": 0.0, "contrast": 0.0,
+    "scratch_lines": [], "heal_strokes": [], "clone_strokes": [], "dust_excluded": [], "error_marks": [], "modules_off": [], "masks": {}, "blends": {}, "retouch": {}, "instances": {}, "lens_corr": {}, "dust_extra": {}, "ai_dust": False, "marks": {}, "film_type": "auto", "invert_r": 0.0, "invert_g": 0.0, "invert_b": 0.0, "contrast": 0.0,
     "fine_rotation": 0.0, "distortion": 0.0, "keystone_v": 0.0, "keystone_h": 0.0, "chroma_denoise": 0.0, "local_contrast": 0.0, "print_snap": 0.0, "print_toe": 0.0, "print_toe_width": 2.5, "print_shoulder": 0.0, "print_shoulder_width": 2.5, "lab_fade": 0.0, "lab_glow": 0.0, "lab_by_shadows": 0.0, "lab_by_mids": 0.0, "lab_by_highs": 0.0, "lab_gm_shadows": 0.0, "lab_gm_mids": 0.0, "lab_gm_highs": 0.0, "lab_response": "none", "lab_response_amount": 1.0, "tone_curve_red": [(0, 0), (255, 255)], "tone_curve_green": [(0, 0), (255, 255)], "tone_curve_blue": [(0, 0), (255, 255)], "vibrance": 0.0, "mix_hue_red": 0.0, "mix_sat_red": 0.0, "mix_lum_red": 0.0, "mix_hue_orange": 0.0, "mix_sat_orange": 0.0, "mix_lum_orange": 0.0, "mix_hue_yellow": 0.0, "mix_sat_yellow": 0.0, "mix_lum_yellow": 0.0, "mix_hue_green": 0.0, "mix_sat_green": 0.0, "mix_lum_green": 0.0, "mix_hue_aqua": 0.0, "mix_sat_aqua": 0.0, "mix_lum_aqua": 0.0, "mix_hue_blue": 0.0, "mix_sat_blue": 0.0, "mix_lum_blue": 0.0, "mix_hue_purple": 0.0, "mix_sat_purple": 0.0, "mix_lum_purple": 0.0, "mix_hue_magenta": 0.0, "mix_sat_magenta": 0.0, "mix_lum_magenta": 0.0, "tone_hue_shadows": 0.0, "tone_amt_shadows": 0.0, "tone_hue_mids": 0.0, "tone_amt_mids": 0.0, "tone_hue_highs": 0.0, "tone_amt_highs": 0.0, "edge_holder": 0.0, "edge_bleed": 0.0, "edge_dodge": 0.0, "edge_reach": 0.08, "edge_mask": 0.0, "edge_feather": 0.5, "edge_mask_color": "black", "edge_mask_meter": True, "ec_tint": 0.0, "ec_warmth": 0.0, "ec_light": 0.0, "ec_size": 0.5, "ec_shape": 0.0, "hal_amount": 0.0, "carrier_width": 0.0, "gs_amount": 0.0, "dif_first": 0.0, "dif_second": 0.0, "dif_third": 0.0, "dif_fourth": 0.0, "dif_sharpness": 0.0, "dif_threshold": 0.0, "teq_band0": 0.0, "teq_band1": 0.0, "teq_band2": 0.0, "teq_band3": 0.0, "teq_band4": 0.0, "teq_band5": 0.0, "teq_band6": 0.0, "teq_band7": 0.0, "teq_band8": 0.0, "cbr_shadows_Y": 0.0, "cbr_shadows_C": 0.0, "cbr_shadows_H": 0.0, "cbr_midtones_Y": 0.0, "cbr_midtones_C": 0.0, "cbr_midtones_H": 0.0, "cbr_highlights_Y": 0.0, "cbr_highlights_C": 0.0, "cbr_highlights_H": 0.0, "cbr_global_Y": 0.0, "cbr_global_C": 0.0, "cbr_global_H": 0.0, "cbr_white_fulcrum": 0.0, "cbr_chroma_shadows": 0.0, "cbr_chroma_highlights": 0.0, "cbr_chroma_global": 0.0, "cbr_chroma_midtones": 0.0, "cbr_saturation_global": 0.0, "cbr_saturation_highlights": 0.0, "cbr_saturation_midtones": 0.0, "cbr_saturation_shadows": 0.0, "cbr_hue_angle": 0.0, "cbr_brilliance_global": 0.0, "cbr_brilliance_highlights": 0.0, "cbr_brilliance_midtones": 0.0, "cbr_brilliance_shadows": 0.0, "cbr_vibrance": 0.0, "cbr_contrast": 0.0, "wm_film": "off",
     "vignette": 0.0, "border": 0.0,
 }
@@ -1411,6 +1413,29 @@ def set_linear_ref(conn: sqlite3.Connection, folder: str, kind: str, rgb, pixels
         (folder, kind, float(rgb[0]), float(rgb[1]), float(rgb[2]), int(pixels)),
     )
     conn.commit()
+
+
+def get_roll_range(conn: sqlite3.Connection, folder: str) -> tuple[tuple[float, float, float], tuple[float, float, float]] | None:
+    """A roll's measured density range (Dmin, Dmax per colour) for the Noritsu look's roll range, or None when the folder has none (or a damaged one)."""
+    from ..negative import rollrange
+
+    lo, hi = get_linear_ref(conn, folder, "roll_dmin"), get_linear_ref(conn, folder, "roll_dmax")
+    return rollrange.clean(lo[0], hi[0]) if lo and hi else None
+
+
+def get_roll_range_frames(conn: sqlite3.Connection, folder: str) -> int:
+    ref = get_linear_ref(conn, folder, "roll_dmax")
+    return ref[1] if ref else 0
+
+
+def set_roll_range(conn: sqlite3.Connection, folder: str, dmin, dmax, frames: int) -> None:
+    set_linear_ref(conn, folder, "roll_dmin", dmin, frames)
+    set_linear_ref(conn, folder, "roll_dmax", dmax, frames)
+
+
+def delete_roll_range(conn: sqlite3.Connection, folder: str) -> None:
+    delete_linear_ref(conn, folder, "roll_dmin")
+    delete_linear_ref(conn, folder, "roll_dmax")
 
 
 def delete_linear_ref(conn: sqlite3.Connection, folder: str, kind: str) -> None:

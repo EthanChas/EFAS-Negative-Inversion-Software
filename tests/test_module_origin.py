@@ -17,7 +17,9 @@ SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 
 def test_the_origin_of_a_module_is_one_of_three_and_only_modules_have_one():
-    assert set(mo.ORIGINS.values()) == {"darktable", "NegPy", "EFAS", "NegPy & EFAS"}
+    assert set(mo.ORIGINS.values()) == {"darktable", "NegPy", "EFAS", "NegPy & EFAS", "Magnus.H"}
+    assert mo.display_title("Film Dust") == "Film Dust (Magnus.H)" and {t for t, o in mo.ORIGINS.items() if o == "Magnus.H"} == {"Film Dust"}, "the engine's author, not EFAS"
+    assert "Magnus Holmes" in mo.tooltip("Film Dust") and mo.display_title("Dust Guard") == "Dust Guard (EFAS)"
     assert mo.display_title("Retouch") == "Retouch (darktable)" and mo.display_title("Print Response") == "Print Response (NegPy)" and mo.display_title("Exposure") == "Exposure (EFAS)"
     assert mo.display_title("History") == "History" and mo.origin_of("Library") == "", "a list or a section is not a module"
     assert mo.with_origin("Exposure 2 - skin", "Exposure") == "Exposure 2 - skin (EFAS)" and mo.with_origin("Roll 1", "Roll") == "Roll 1"

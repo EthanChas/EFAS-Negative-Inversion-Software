@@ -32,6 +32,9 @@ from ..features.negative import filmcurve, negpy056, noritsu, printengine
 from ..features.negative.metering import MAX_BUFFER, Metering
 from ..features.lookpresets.modules import off_overrides
 from ..features.aidust import logic as aidust
+from ..features.dustmodules import logic as dustmods
+from ..features.filmdust import logic as filmdust
+from ..features.irdust import logic as irdust
 from ..features.watermark.marks import MARKS_MODULES, Marks, apply_marks
 from ..features.watermark.logic import apply_watermark, is_active as watermark_active
 from ..features.exposure.logic import apply_exposure
@@ -292,6 +295,7 @@ class EditParams:
     ai_dust: bool = False
     ai_threshold: float = aidust.DEFAULT_THRESHOLD
     ai_grow: int = aidust.DEFAULT_GROW
+    dust_extra: tuple = ()      # Dust Guard and Film Dust, the ones that are on (features/dustmodules spec)
     marks: Marks = Marks()
     metering: Metering = Metering()
     keystone_v: float = 0.0
@@ -522,6 +526,7 @@ class EditParams:
             ai_dust=bool(getattr(s, "ai_dust", False)),
             ai_threshold=float(getattr(s, "ai_threshold", aidust.DEFAULT_THRESHOLD)),
             ai_grow=int(getattr(s, "ai_grow", aidust.DEFAULT_GROW)),
+            dust_extra=dustmods.spec(getattr(s, "dust_extra", None)),
             marks=Marks.from_dict(getattr(s, "marks", None)),
             metering=Metering.from_dict(getattr(s, "metering", None)).resolved(_source_is_raw(s), _source_encoding(s)),
             keystone_v=float(getattr(s, "keystone_v", 0.0)),
@@ -665,6 +670,9 @@ class Renderer:
         self._invert_key = None
         self._retouch: OrderedDict = OrderedDict()
         self.ai_prob_lookup = None
+        self.ir_dust_lookup = None        # (token, threshold, grow) -> the infrared mask of the photo (any size), or None when it has none (set by the controller)
+        self.film_dust_lookup = None      # (token, inverted, mono, polarity, sensitivity) -> the Film Dust mask of the photo, or None while there is none yet (set by the controller)
+        self.roll_range_lookup = None      # token -> the roll's (Dmin, Dmax) for the Noritsu look's roll range, or None (set by the controller)
         self._flat: OrderedDict = OrderedDict()
         self._lens: OrderedDict = OrderedDict()
         self._edge: OrderedDict = OrderedDict()
@@ -832,8 +840,9 @@ class Renderer:
         return printengine.shape_codes(codes, built, shift, matrix)
 
     def _get_invert_lut(self, pixels, params: EditParams, rect, token):
+        roll = self.roll_range_lookup(token) if (params.metering.engine == "noritsu" and params.metering.nor_roll_range and self.roll_range_lookup is not None) else None
         key = (token, pixels.dtype.str, params.film_type == "bw", params.rotation_quarter_turns, params.flip_h, params.flip_v, params.crop_rect, params.film_base, params.metering,
-               filmcurve.profile_stamp(params.metering.film_profile_in_use()) if params.metering.film_profile_in_use() else None)
+               filmcurve.profile_stamp(params.metering.film_profile_in_use()) if params.metering.film_profile_in_use() else None, roll)
         if self._invert_lut is None or self._invert_key != key:
             base = params.film_base
             if base is not None and params.film_type == "bw":
@@ -855,7 +864,10 @@ class Renderer:
                 self._noritsu_density = noritsu.analysis_density(pixels, drawn, printengine.DENSITY_SCALE)
                 base_d = None if base is None else printengine.base_density(base, density_settings(params.metering), 255.0)
                 film = self._film_curve_for(params.metering, self._noritsu_density, base_d)
-                plan = noritsu.plan_from_density(self._noritsu_density, noritsu_settings(params.metering), border=drawn is None, film=film)
+                settings = noritsu_settings(params.metering)
+                if roll is not None:
+                    settings = dataclasses.replace(settings, roll_dmin=roll[0], roll_dmax=roll[1])
+                plan = noritsu.plan_from_density(self._noritsu_density, settings, border=drawn is None, film=film)
                 self._invert_lut = noritsu.build_lut(plan, printengine.DENSITY_SCALE)
             elif standard_in_density(params.metering):      # (Original with a film profile, or a B&W print through a filter: its stretch is made on the density image)
                 base_d = None if base is None else printengine.base_density(base, density_settings(params.metering), 255.0)
@@ -877,7 +889,14 @@ class Renderer:
         ai_prob = None
         if params.ai_dust and self.ai_prob_lookup is not None:
             ai_prob = self.ai_prob_lookup(token, params.negative_inverted, params.film_type == "bw")
-        if not params.dust_auto and not params.scratch_lines and not params.heal_strokes and not params.clone_strokes and ai_prob is None and not detect_only:
+        guard = dustmods.entry(params.dust_extra, "dustguard")
+        film = dustmods.entry(params.dust_extra, "filmdust")
+        infrared = dustmods.entry(params.dust_extra, "irdust")
+        ir_mask = self.ir_dust_lookup(token, infrared[1], infrared[2]) if (infrared is not None and self.ir_dust_lookup is not None) else None
+        film_mask = None
+        if film is not None and self.film_dust_lookup is not None:
+            film_mask = self.film_dust_lookup(token, params.negative_inverted, params.film_type == "bw", film[1], film[2])
+        if not params.dust_auto and not params.scratch_lines and not params.heal_strokes and not params.clone_strokes and ai_prob is None and not detect_only and guard is None and film_mask is None and ir_mask is None:
             return RetouchResult(source)
         key = (
             token,
@@ -892,12 +911,22 @@ class Renderer:
             params.clone_strokes,
             params.dust_excluded,
             (id(ai_prob), params.ai_threshold, params.ai_grow) if ai_prob is not None else None,
+            guard,
+            (id(film_mask), film) if film_mask is not None else None,
+            (id(ir_mask), infrared) if ir_mask is not None else None,
             wide is not None,
         )
         if key in self._retouch:
             self._retouch.move_to_end(key)
             return self._retouch[key]
         cache_token = (token, source.shape)
+        ai_mask = aidust.mask_for_source(ai_prob, source.shape[:2], params.ai_threshold, params.ai_grow) if ai_prob is not None else None
+        if film_mask is not None:       # what the film dust engine heals, drawn at this scan's size
+            film_at_scale = filmdust.mask_for_source(film_mask, source.shape[:2])
+            ai_mask = film_at_scale if ai_mask is None else np.maximum(ai_mask, film_at_scale)
+        if ir_mask is not None:       # what the scanner's infrared channel says is dust, drawn at this scan's size
+            ir_at_scale = irdust.mask_for_source(ir_mask, source.shape[:2])
+            ai_mask = ir_at_scale if ai_mask is None else np.maximum(ai_mask, ir_at_scale)
         result = remove_dust_and_scratches(
             source,
             auto=params.dust_auto,
@@ -907,11 +936,12 @@ class Renderer:
             scratch_sensitivity=params.scratch_sensitivity,
             heal_strokes=list(params.heal_strokes),
             clone_strokes=list(params.clone_strokes),
-            ai_mask=aidust.mask_for_source(ai_prob, source.shape[:2], params.ai_threshold, params.ai_grow) if ai_prob is not None else None,
+            ai_mask=ai_mask,
             stats_cache=self._dust_stats,
             cache_token=cache_token,
             excluded=list(params.dust_excluded),
             wide=wide,
+            guard=guard[1:] if guard is not None else None,
         )
         if detect_only:
             detected = detect_dust_masks(

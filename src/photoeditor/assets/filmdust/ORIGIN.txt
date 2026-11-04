@@ -1,0 +1,6 @@
+film dust engine - the JavaScript in engine/ is magholmes/film-dust, copied unmodified.
+Source:   https://github.com/magholmes/film-dust
+Commit:   fcf68d6c6a77e4373db28f878c7f80f7b8934f3f
+Author:   Magnus Holmes
+Licence:  MIT (LICENSE.txt); the skeleton thinning reproduces scikit-image's, BSD-3-Clause (NOTICES.txt)
+Used by:  src/photoeditor/features/filmdust/logic.py, which runs it in an embedded V8 (mini-racer).

@@ -58,6 +58,7 @@ class NegativeToolPanel(CollapsiblePanel):
     advanced_toggled = pyqtSignal(bool)
     auto_base_requested = pyqtSignal()
     roll_base_requested = pyqtSignal()
+    roll_range_requested = pyqtSignal(str)      # "measure" or "clear": the Noritsu look's density range for the whole roll
     inversion_requested = pyqtSignal(str, str, str)
     compare_requested = pyqtSignal(str, str)
     film_reference_requested = pyqtSignal()
@@ -644,7 +645,7 @@ class NegativeToolPanel(CollapsiblePanel):
         """Show a Metering in the controls without emitting anything."""
         self._metering = metering
         widgets = (self._margin, self._range, self._cast, self._white, self._black, self._conversion, self._film, self._encoding, self._film_profile, *self._print_rows.values(), *self._trim_rows,
-                   *self._nor_rows.values(), self._nor_stock, self._nor_lab, self._nor_real_curve, self._nor_variant, self._nor_border, self._nor_auto_wb, self._stock, self._hold_black, self._meter_frame, self._bw_filter)
+                   *self._nor_rows.values(), self._nor_stock, self._nor_lab, self._nor_real_curve, self._nor_variant, self._nor_border, self._nor_auto_wb, self._nor_roll_range, self._stock, self._hold_black, self._meter_frame, self._bw_filter)
         for w in widgets:
             w.blockSignals(True)
         self._fill_film_profiles()
@@ -675,6 +676,7 @@ class NegativeToolPanel(CollapsiblePanel):
         self._nor_lab.setChecked(metering.nor_lab)
         self._nor_real_curve.setChecked(metering.nor_real_curve)
         self._nor_border.setChecked(metering.nor_border)
+        self._nor_roll_range.setChecked(metering.nor_roll_range)
         self._nor_auto_wb.setChecked(metering.nor_auto_wb)
         self._sync_engine_controls(metering.engine)
         self._margin.set_value(metering.buffer)
@@ -712,6 +714,16 @@ class NegativeToolPanel(CollapsiblePanel):
         for key in ("nor_wb_warmth", "nor_wb_tint"):      # the hand white balance appears when the Noritsu look's automatic one is turned off
             self._nor_rows[key].setVisible(engine == "noritsu" and not self._nor_auto_wb.isChecked())
 
+    def set_roll_range_info(self, info: dict) -> None:
+        """What is kept for the open photo's folder: {"stored": bool, "frames": int}. Shown without emitting anything."""
+        self._roll_info = info
+        stored = bool(info.get("stored"))
+        self._nor_roll_clear.setEnabled(stored)
+        if stored:
+            self._nor_roll_note.setText(f"This folder's range was read from {int(info.get('frames', 0))} frames." + ("" if self._nor_roll_range.isChecked() else " It is used once the box above is ticked."))
+        else:
+            self._nor_roll_note.setText("No range measured for this folder yet." + (" Press Measure the Roll: until then each picture is stretched on its own." if self._nor_roll_range.isChecked() else ""))
+
     def set_region_draw_active(self, active: bool) -> None:
         """Sync the Draw Region button without emitting anything."""
         self._region_btn.blockSignals(True)
@@ -743,7 +755,7 @@ class NegativeToolPanel(CollapsiblePanel):
         self._sync_engine_controls(engine)
         out = dataclasses.replace(m, film=self._film.currentData() or "generic", transfer=self._encoding.currentData() or "auto", buffer=self._margin.value(), range_clip=self._range.value(), cast_removal=self._cast.value(), engine=engine,
                                    grade_trim=tuple(row.value() for row in self._trim_rows), **{key: row.value() for key, row in self._print_rows.items()}, **{key: row.value() for key, row in self._nor_rows.items()},
-                                   nor_stock=self._nor_stock.currentData() or "", nor_lab=self._nor_lab.isChecked(), nor_real_curve=self._nor_real_curve.isChecked(), nor_variant=self._nor_variant.currentData() or "00000005", nor_border=self._nor_border.isChecked(),
+                                   nor_stock=self._nor_stock.currentData() or "", nor_lab=self._nor_lab.isChecked(), nor_real_curve=self._nor_real_curve.isChecked(), nor_variant=self._nor_variant.currentData() or "00000005", nor_border=self._nor_border.isChecked(), nor_roll_range=self._nor_roll_range.isChecked(),
                                    nor_auto_wb=self._nor_auto_wb.isChecked(), film_profile=self._film_profile.currentData() or "", hold_black=self._hold_black.isChecked(),
                                    print_stock=self._stock.currentData() or "", bw_filter=self._bw_filter.currentData() or "", meter_frame=self._meter_frame.isChecked())
         return self._one_film_curve(out)
@@ -822,10 +834,33 @@ class NegativeToolPanel(CollapsiblePanel):
         self._nor_border.setToolTip("Take the film base (the orange mask) from the film's unexposed rebate when it looks like one; otherwise, or when this is off, from a low percentile of the film.")
         self._nor_auto_wb = QCheckBox("Automatic white balance")
         self._nor_auto_wb.setToolTip("Neutralize the residual colour cast so the picture's average renders neutral (the Noritsu automatic white balance). Turn it off to set the white balance by hand: a warmth and a tint slider appear.")
-        for box in (self._nor_lab, self._nor_real_curve, self._nor_border, self._nor_auto_wb):
+        self._nor_roll_range = QCheckBox("Use the roll's density range")
+        self._nor_roll_range.setToolTip("Stretch every frame between the same Dmin and Dmax, the median of the roll's own frames (Measure below), instead of each picture's. A frame that is denser or "
+                                        "thinner than the rest then stays so, and equal film and exposure convert alike. Off: each picture is stretched on its own, as before.")
+        for box in (self._nor_lab, self._nor_real_curve, self._nor_border, self._nor_roll_range, self._nor_auto_wb):
             box.toggled.connect(self._on_metering_slider)
             body.addWidget(box)
             self._nor_widgets.append(box)
+        roll_row = QWidget()
+        roll_lay = QHBoxLayout(roll_row)
+        roll_lay.setContentsMargins(0, 0, 0, 0)
+        self._nor_roll_measure = QPushButton("Measure the Roll")
+        self._nor_roll_measure.setToolTip("Reads the density range of several frames in this folder (at least three) and keeps their median for the whole folder.")
+        self._nor_roll_measure.clicked.connect(lambda _c=False: self.roll_range_requested.emit("measure"))
+        self._nor_roll_clear = QPushButton("Clear")
+        self._nor_roll_clear.setToolTip("Forget this folder's measured range.")
+        self._nor_roll_clear.clicked.connect(lambda _c=False: self.roll_range_requested.emit("clear"))
+        roll_lay.addWidget(self._nor_roll_measure)
+        roll_lay.addWidget(self._nor_roll_clear)
+        body.addWidget(roll_row)
+        self._nor_widgets.append(roll_row)
+        self._roll_info: dict = {}
+        self._nor_roll_range.toggled.connect(lambda _on: self.set_roll_range_info(self._roll_info))
+        self._nor_roll_note = QLabel("")
+        self._nor_roll_note.setProperty("role", "hint")
+        self._nor_roll_note.setWordWrap(True)
+        body.addWidget(self._nor_roll_note)
+        self._nor_widgets.append(self._nor_roll_note)
         specs = {
             "nor_contrast": ("Contrast", 0.5, 2.0, 1.05, "Tone-curve contrast: above 1 is punchier, below 1 is flatter."),
             "nor_toe": ("Toe", 0.0, 0.2, 0.02, "Shadow lift."),

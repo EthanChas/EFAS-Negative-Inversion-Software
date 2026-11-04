@@ -103,6 +103,12 @@ noritsu-tool is discontinued, so the rest of what it had is in EFAS too:
 
 What is not ported: its ICE (infrared dust) clean-up, which needs the scan's infrared channel that EFAS does not read (EFAS has its own dust tools). noritsu-tool's `per_film_tables.json` is only a record of the headers and first numbers of the vendor's per-film table files (its own README says no code loads it), so there is nothing in it to use. Statistics from a scan bigger than two million pixels are read at every k-th pixel of every k-th row, which gives the same percentiles and means. As noritsu-tool does not apply a camera colour matrix, neither does this conversion; its output is used as the display picture (it is not encoded again), so the real curve and lab mode, which expect linear input, come out dark on a scan that is not linear.
 
+### Roll density range (the Noritsu look)
+
+The Noritsu look stretches each picture between its own Dmin and Dmax, read off that picture. A snow frame and a night frame of the same roll are then each stretched to fill the same output, so equal film and equal exposure do not come out alike. **Use the roll's density range** (off unless you tick it) stretches every frame of the folder between the same Dmin and Dmax instead: the per-colour **median** of the frames' own, read the way the look reads a picture. A frame that is denser or thinner than the rest then stays denser or thinner, which is what a roll of one film and one light should look like.
+
+**Measure the Roll** reads up to 24 frames spread along the folder (at least three have to be usable), keeps the median for the folder, and says if the frames' white points are far apart (a roll of very different exposures). **Clear** forgets it. The range is kept per folder with the film base readings, so it follows the folder, and export uses it too. With the box ticked and no range measured, each picture is stretched on its own, as before. It applies to the Noritsu look without a film curve (a film curve works in its own units) and nothing else changes when it is off. After the roll-calibrated range in [negaflow](https://github.com/habinsong/negaflow)'s Chroma Engine documentation.
+
 ## Print stocks, Hold Black, grey balance, contrast mask and B&W (NegPy Conversion)
 
 More of NegPy's print controls, under Conversion when the method is NegPy Conversion. Each is off or neutral until you use it.

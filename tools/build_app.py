@@ -19,7 +19,7 @@ EXCLUDE = ("torch", "transformers", "tensorflow", "scipy", "numba", "matplotlib"
 
 def command() -> list[str]:
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--windowed", "--name", NAME, "--paths", "src",
-           "--add-data", f"src/photoeditor/assets{os.pathsep}photoeditor/assets", "--hidden-import", "onnxruntime", "--hidden-import", "lupa.lua54", "--collect-all", "lupa", "--collect-all", "wgpu"]
+           "--add-data", f"src/photoeditor/assets{os.pathsep}photoeditor/assets", "--hidden-import", "onnxruntime", "--hidden-import", "lupa.lua54", "--collect-all", "lupa", "--collect-all", "wgpu", "--collect-all", "py_mini_racer"]
     cmd.append("--onedir" if sys.platform == "darwin" else "--onefile")
     if sys.platform.startswith("win"):   # without this the .exe carries PyInstaller's stock icon: the pinned taskbar shortcut, File Explorer and the start-up show that, and only the running window shows ours
         cmd += ["--icon", ICON]

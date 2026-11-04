@@ -833,6 +833,7 @@ def remove_dust_and_scratches(
     cache_token=None,
     excluded=None,
     wide: Optional[np.ndarray] = None,
+    guard: Optional[tuple] = None,
 ) -> RetouchResult:
     """Repairs dust specks, hairs (auto), painted heal strokes, traced
     scratches and clone strokes in a raw scan (uint8 sRGB). pixels in the
@@ -849,9 +850,19 @@ def remove_dust_and_scratches(
         ai_mask = drop_marked(ai_mask, excluded, max(2.0, 1.5 * film_scale(ai_mask.shape)))
     if ai_mask is not None and not ai_mask.any():
         ai_mask = None
-    if not auto and not scratch_lines and not heal_strokes and not clone_strokes and ai_mask is None:
+    if not auto and not scratch_lines and not heal_strokes and not clone_strokes and ai_mask is None and guard is None:
         return RetouchResult(pixels)
     lin = _linearize(wide if wide is not None else pixels)
+    if guard is not None:       # Dust Guard (features/dustguard): the marks it judges to be dust join the ones the model marked, under the same exclusions
+        from ..dustguard import logic as dustguard
+
+        found = dustguard.analyse(lin, guard[0], guard[1], guard[2], stats_cache, cache_token)
+        dustguard.LAST[cache_token[0] if isinstance(cache_token, tuple) and cache_token else cache_token] = (found.repaired, found.left)
+        mask = dustguard.mask_for_source(found.mask, lin.shape[:2])
+        if mask is not None and excluded:
+            mask = drop_marked(mask, excluded, max(2.0, 1.5 * film_scale(mask.shape)))
+        if mask is not None and mask.any():
+            ai_mask = mask if ai_mask is None else np.maximum(ai_mask, mask)
     changed = False
     clone_mask = None
     if clone_strokes:

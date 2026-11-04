@@ -126,12 +126,13 @@ _SCRIPT = textwrap.dedent(r"""
     win = aw.AppWindow(); win.resize(1500, 950); c = win.controller; win.show(); app.processEvents(); win.open_folder(folder, prefer=a); pump(3)
     panel = win._crop_tool
 
-    # --- the profile is found from the photo's EXIF and the controls come on; nothing is corrected until asked
+    # --- the profile is found from the photo's EXIF and the controls come on; a photo opened for the first time starts with vignetting corrected (the lens knows it), colour fringes left to be asked for
     info = c.lens_info()
-    assert info["found"] and "Macro" in info["text"] and not info["tca"] and not info["vignetting"], info
+    assert info["found"] and "Macro" in info["text"] and not info["tca"] and info["vignetting"], info
     assert panel._lens_label.text().startswith("Lens profile found") and panel._lens_tca.isEnabled() and panel._lens_distortion_btn.isEnabled()
-    assert EditParams.from_state(c.state).lens == (), "off by default"
-    before = c.state.image_rgb.astype(int).mean()
+    assert c.state.lens_corr == {"vignetting": True} and panel._lens_vignetting.isChecked() and EditParams.from_state(c.state).lens[:3] == (False, True, 0.4), "on by default for a lens with a profile"
+    panel._lens_vignetting.setChecked(False); pump(1.5)
+    assert c.state.lens_corr == {} and EditParams.from_state(c.state).lens == (), "and can be switched off"
 
     # --- switching it on: the state, the renderer's description, the picture, the history
     panel._lens_vignetting.setChecked(True); pump(1.5)
@@ -157,6 +158,13 @@ _SCRIPT = textwrap.dedent(r"""
     # --- the Distortion slider starts from the profile
     win._on_lens_distortion(); pump(1.0)
     assert -0.02 < c.state.distortion < 0.0 and abs(panel._distortion.value() - c.state.distortion) < 0.001, c.state.distortion
+
+    # --- a photo where it was switched off stays off when it is opened again (the default is only for a photo never edited)
+    panel._lens_tca.setChecked(False); panel._lens_vignetting.setChecked(False); c.set_distortion(0.0); pump(1.5)
+    assert c.state.lens_corr == {} and c.state.distortion == 0.0
+    win.open_folder(folder, prefer=b); pump(3)
+    win.open_folder(folder, prefer=a); pump(3)
+    assert c.state.lens_corr == {} and not c.lens_info()["vignetting"], ("switched off, and it came back on", c.state.lens_corr)
 
     # --- a photo whose EXIF names no lens: no profile, the controls are off, and it says why
     win.open_folder(folder, prefer=b); pump(3)

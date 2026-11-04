@@ -17,7 +17,7 @@ _FIELDS_NAMES = {
     "paper_toe": "paper toe", "paper_shoulder": "paper shoulder", "grade_trim": "colour crossover", "film": "film profile", "transfer": "scan encoding",
     "nor_stock": "Noritsu stock profile", "nor_variant": "Noritsu tone curve", "nor_lab": "Noritsu lab mode", "nor_real_curve": "Noritsu real curve", "nor_contrast": "Noritsu contrast", "nor_toe": "Noritsu toe",
     "nor_gamma": "Noritsu gamma", "nor_sat": "Noritsu saturation", "nor_dmin_pct": "Noritsu Dmin percentile", "nor_dmax_pct": "Noritsu Dmax percentile", "nor_border": "Noritsu rebate Dmin",
-    "nor_auto_wb": "Noritsu auto white balance", "nor_wb_warmth": "Noritsu white balance warmth", "nor_wb_tint": "Noritsu white balance tint", "film_profile": "film curve profile",
+    "nor_roll_range": "Noritsu roll density range", "nor_auto_wb": "Noritsu auto white balance", "nor_wb_warmth": "Noritsu white balance warmth", "nor_wb_tint": "Noritsu white balance tint", "film_profile": "film curve profile",
     "hold_black": "hold black", "print_stock": "print stock", "stock_colour": "stock colour", "grey_balance": "grey balance", "contrast_mask": "contrast mask", "bw_filter": "B&W filter",
     "meter_frame": "metering the picture, not the holder",
 }
@@ -92,6 +92,7 @@ class Metering:
     nor_dmin_pct: float = 0.5        # Noritsu: the percentile Dmin is read at (when the rebate is not used)
     nor_dmax_pct: float = 99.8       # Noritsu: the percentile Dmax is read at; lower for a thin negative
     nor_border: bool = True          # Noritsu: Dmin from the film rebate when it looks like the orange mask
+    nor_roll_range: bool = False     # Noritsu: stretch every frame between the roll's own Dmin and Dmax (rollrange.py, measured once for the folder), not each picture's
     nor_auto_wb: bool = True         # Noritsu: neutralize the residual cast of the picture's average
     nor_wb_warmth: float = 0.0       # Noritsu, with the automatic white balance off: the hand white balance's warmth (-1 cooler to 1 warmer)
     nor_wb_tint: float = 0.0         # Noritsu, with it off: its tint (-1 greener to 1 more magenta)
@@ -171,7 +172,7 @@ class Metering:
             nor_variant=data["nor_variant"] if (data.get("nor_variant") in NOR_VARIANTS or (isinstance(data.get("nor_variant"), str) and data["nor_variant"].startswith("film:") and 5 < len(data["nor_variant"]) <= 130)) else "00000005", nor_lab=data.get("nor_lab") is True, nor_real_curve=data.get("nor_real_curve") is True,
             nor_contrast=_num(data.get("nor_contrast"), 0.5, 2.0, 1.05), nor_toe=_num(data.get("nor_toe"), 0.0, 0.2, 0.02), nor_gamma=_num(data.get("nor_gamma"), 0.4, 1.6, 0.98),
             nor_sat=_num(data.get("nor_sat"), 0.0, 2.0, 1.0), nor_dmin_pct=_num(data.get("nor_dmin_pct"), 0.0, 10.0, 0.5), nor_dmax_pct=_num(data.get("nor_dmax_pct"), 90.0, 100.0, 99.8),
-            nor_border=data.get("nor_border") is not False, nor_auto_wb=data.get("nor_auto_wb") is not False,
+            nor_border=data.get("nor_border") is not False, nor_roll_range=data.get("nor_roll_range") is True, nor_auto_wb=data.get("nor_auto_wb") is not False,
             nor_wb_warmth=_num(data.get("nor_wb_warmth"), -1.0, 1.0, 0.0), nor_wb_tint=_num(data.get("nor_wb_tint"), -1.0, 1.0, 0.0),
             film_profile=data["film_profile"] if isinstance(data.get("film_profile"), str) and 0 < len(data["film_profile"]) <= 120 else "",
             hold_black=data.get("hold_black") is True, print_stock=data["print_stock"] if isinstance(data.get("print_stock"), str) and 0 < len(data["print_stock"]) <= 60 else "",
