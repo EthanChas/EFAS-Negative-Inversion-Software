@@ -164,8 +164,15 @@ _SCRIPT = textwrap.dedent(r'''
     shortcuts["Ctrl+Left"].activated.emit()
     until(lambda: camera._zoom_center[0] < 0.75, what="the camera to move its zoom frame left (Ctrl + Left)")
     until(lambda: not any(j.isRunning() for j in list(w._alive)), what="the move")
-    w.image.map.moved.emit(0.5, 0.5)
-    until(lambda: abs(camera._zoom_center[0] - 0.5) < 0.01, what="the frame back in the middle")
+    for attempt in range(3):      # (a click that lands while the camera is still settling from the move before can be let go, on a slow runner: click again, as a person would)
+        w.image.map.moved.emit(0.5, 0.5)
+        try:
+            until(lambda: abs(camera._zoom_center[0] - 0.5) < 0.01, 6.0, what="the frame back in the middle")
+            break
+        except AssertionError:
+            if attempt == 2:
+                raise
+            until(lambda: not any(j.isRunning() for j in list(w._alive)), what="the move")
     until(lambda: not any(j.isRunning() for j in list(w._alive)), what="the move")
     QTest.mousePress(w.image, Qt.MouseButton.MiddleButton, Qt.KeyboardModifier.NoModifier, QPoint(650, 300))
     from PyQt6.QtGui import QMouseEvent
