@@ -57,6 +57,12 @@ DEFAULTS: dict[str, Any] = {
     "ffmpeg_path": "",
     "hotstack_folders": [],
     "folded_sections": {},     # which sections inside the modules the person closed (True) or opened (False), by "module/Title"
+    "scan_backend": "",       # the scanner backend the Scan tab last used (features/scanning/registry.py); "" is the first
+    "scan_device": "",        # the scanner (its id) the Scan tab last used
+    "scan_options": {},       # what the Scan tab is set to (features/scanning/options.py)
+    "scan_folder": "",        # where the Scan tab saves its scans
+    "scan_prefix": "scan_",
+    "scan_open": True,        # open a scan in the editor when it is done
     "tether_camera": "practice",
     "tether_sdk_dir": "",
     "tether_folder": "",
@@ -108,6 +114,20 @@ def _clean(data: Any) -> dict[str, Any]:
     for key in ("slideshow_shuffle", "slideshow_loop", "slideshow_captions", "slideshow_edits", "slideshow_progress", "live_open_editor", "live_clear_folder", "gpu_enabled"):
         if isinstance(data.get(key), bool):
             out[key] = data[key]
+    if isinstance(data.get("scan_backend"), str):
+        out["scan_backend"] = data["scan_backend"].strip()[:40]
+    if isinstance(data.get("scan_device"), str):
+        out["scan_device"] = data["scan_device"].strip()[:120]
+    if isinstance(data.get("scan_options"), dict):
+        from ..scanning import options as scan_options
+
+        out["scan_options"] = scan_options.clean(data["scan_options"])
+    if isinstance(data.get("scan_folder"), str):
+        out["scan_folder"] = data["scan_folder"].strip()[:500]
+    if isinstance(data.get("scan_prefix"), str) and data["scan_prefix"].strip():
+        out["scan_prefix"] = data["scan_prefix"].strip()[:40]
+    if isinstance(data.get("scan_open"), bool):
+        out["scan_open"] = data["scan_open"]
     if data.get("tether_camera") in ("practice", "canon"):   # the camera the tether window last used
         out["tether_camera"] = data["tether_camera"]
     for key in ("tether_sdk_dir", "tether_folder", "live_date_folder"):   # the folder of Canon's own SDK, where tethered pictures are saved, where Finish Session puts its day folders

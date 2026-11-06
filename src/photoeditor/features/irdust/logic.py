@@ -121,13 +121,15 @@ def _pool(plane: np.ndarray, k: int) -> np.ndarray:
 
 
 def _picture_follows(ir_small: np.ndarray, grey_small: np.ndarray) -> bool:
-    """Whether the channel's fine detail goes with the picture's (a silver film is dark to infrared where the picture is)."""
+    """Whether the channel carries the picture's broad structure (a silver film is dark to infrared where the picture is). Dust is dark in the colour channels too, so fine detail would
+    match for the wrong reason; the comparison is made on a band of scales that dust (a few pixels) and the lamp's slow fall-off both fall outside."""
     import cv2
 
-    h, w = ir_small.shape
-    sigma = max(2.0, min(h, w) / 250.0)
-    a = ir_small - cv2.GaussianBlur(ir_small, (0, 0), sigma)
-    b = grey_small - cv2.GaussianBlur(grey_small, (0, 0), sigma)
+    side = min(ir_small.shape)
+    s1 = max(2.0, side / 150.0)
+    s2 = max(s1 * 3.0, side / 40.0)
+    a = cv2.GaussianBlur(ir_small, (0, 0), s1) - cv2.GaussianBlur(ir_small, (0, 0), s2)
+    b = cv2.GaussianBlur(grey_small, (0, 0), s1) - cv2.GaussianBlur(grey_small, (0, 0), s2)
     if float(a.std()) < 1e-4 or float(b.std()) < 1e-4:
         return False
     return abs(float(np.corrcoef(a.ravel(), b.ravel())[0, 1])) > PICTURE_CORRELATION

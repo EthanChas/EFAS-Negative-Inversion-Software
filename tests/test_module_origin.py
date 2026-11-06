@@ -28,7 +28,7 @@ def test_the_origin_of_a_module_is_one_of_three_and_only_modules_have_one():
     assert mo.display_title("Negative") == "Negative (NegPy & EFAS)" and {t for t, o in mo.ORIGINS.items() if o == "NegPy & EFAS"} == {"Negative", "Sharpening"}, "the modules with a part of each"
     assert "NegPy Conversion" in mo.tooltip("Negative") and "Original" in mo.tooltip("Negative")
     assert "NegPy" in mo.tooltip("Sharpening") and "EFAS" in mo.tooltip("Sharpening") and mo.display_title("Sharpening") == "Sharpening (NegPy & EFAS)"
-    assert {"Chroma Denoise", "Dust & Scratches", "Local Contrast", "Flat Field", "Print Response", "Color Toning"} == {t for t, o in mo.ORIGINS.items() if o == "NegPy"}
+    assert {"Chroma Denoise", "Dust & Scratches", "Local Contrast", "Flat Field", "Print Response", "Color Toning", "Scanner", "Scan Setup", "Scan"} == {t for t, o in mo.ORIGINS.items() if o == "NegPy"}
 
 
 def test_every_origin_is_written_down_in_the_docs():

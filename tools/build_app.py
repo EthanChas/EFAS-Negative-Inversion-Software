@@ -25,6 +25,9 @@ def command() -> list[str]:
         cmd += ["--icon", ICON]
     if importlib.util.find_spec("lensfunpy") is not None:   # the lens database for the lens corrections (its library, its dlls and the Lensfun data); without it the corrections say "not installed"
         cmd += ["--collect-all", "lensfunpy"]
+    for package in ("pyopticfilm", "usb", "libusb_package"):      # the Plustek USB driver and the libusb it talks through, for the Scan tab, when they are installed
+        if importlib.util.find_spec(package) is not None:
+            cmd += ["--collect-all", package]
     if importlib.util.find_spec("py_mini_racer") is not None:   # the embedded V8 that runs the film dust engine (its library and ICU data); without it Film Dust offers to install it
         cmd += ["--collect-all", "py_mini_racer"]
     for module in EXCLUDE:

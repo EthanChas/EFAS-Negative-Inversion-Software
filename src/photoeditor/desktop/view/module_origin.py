@@ -13,7 +13,7 @@ ORIGINS: dict[str, str] = {
     # ported from darktable
     "Retouch": DARKTABLE, "Masks": DARKTABLE, "Watermark": DARKTABLE, "Tagging": DARKTABLE, "Tags": DARKTABLE, "Diffuse or Sharpen": DARKTABLE, "Tone Equalizer": DARKTABLE, "Color Balance RGB": DARKTABLE,
     # ported from NegPy
-    "Negative": BOTH, "Sharpening": BOTH, "Chroma Denoise": NEGPY, "Dust & Scratches": NEGPY, "Local Contrast": NEGPY, "Flat Field": NEGPY, "Print Response": NEGPY, "Color Toning": NEGPY,
+    "Negative": BOTH, "Sharpening": BOTH, "Chroma Denoise": NEGPY, "Dust & Scratches": NEGPY, "Local Contrast": NEGPY, "Flat Field": NEGPY, "Print Response": NEGPY, "Color Toning": NEGPY, "Scanner": NEGPY, "Scan Setup": NEGPY, "Scan": NEGPY,
     # made for EFAS
     "Exposure": EFAS, "Tone Curve": EFAS, "Color": EFAS, "White Balance": EFAS, "Contrast": EFAS, "Shadows & Highlights": EFAS, "Color Mixer": EFAS, "Halation": EFAS,
     "Grain Sharpening": EFAS, "Canister Watermark": EFAS, "Edge Bleed": EFAS, "Edge Color": EFAS, "Lab Look": EFAS, "AI Dust Detection": EFAS, "Dust Guard": EFAS, "Infrared Dust": EFAS, "Film Dust": FILMDUST, "Error marking": EFAS, "Crop & Rotate": EFAS, "Finishing": EFAS,

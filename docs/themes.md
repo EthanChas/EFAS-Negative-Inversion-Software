@@ -116,7 +116,7 @@ export writes every one of them, with what it does, as a starting point; `var(--
 | Setting | Values | What it is |
 |---|---|---|
 | `--layout-left-panels` | a list: library, tagging, history, masks, snapshots, versions, presets, export | The panels in the column beside the picture, top to bottom; one that is left out is not shown (library, tagging, history, masks, snapshots, versions, presets, export). Default: all, in the order above. |
-| `--layout-tool-tabs` | a list: active, negative, correction, exposure, color, detail, watermark, metadata, plugins | The tabs of the tool rail, top to bottom; one that is left out is not shown (active, negative, correction, exposure, color, detail, watermark, metadata, plugins). Default: all, in the order above. |
+| `--layout-tool-tabs` | a list: active, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins | The tabs of the tool rail, top to bottom; one that is left out is not shown (active, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins). Default: all, in the order above. |
 | `--layout-side-panels` | left / right | Which side of the picture the column of panels is on; the modules go on the other (left or right). Default: left. |
 | `--layout-tool-rail` | left / right | Which side of the modules their tab rail is on (left or right). Default: left. |
 | `--layout-filmstrip` | bottom / top / hidden | Where the filmstrip of the folder's photos is (bottom, top or hidden). Default: bottom. |
@@ -154,7 +154,7 @@ Most icons change as soon as a theme is applied; a few that were drawn once when
 A theme can also arrange the window. These are the `Layout` settings in the table above:
 
 - `--layout-left-panels`: the panels in the column beside the picture, top to bottom. `masks, history, library` shows just those three, in that order. A panel left out is only put away: it is back the moment a theme lists it.
-- `--layout-tool-tabs`: the same for the tool rail's tabs (`active, negative, correction, exposure, color, detail, watermark, metadata, plugins`).
+- `--layout-tool-tabs`: the same for the tool rail's tabs (`active, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins`).
 - `--layout-side-panels: right` puts the column of panels on the right of the picture and the modules on the left.
 - `--layout-tool-rail: right` puts the tab rail on the other side of the modules.
 - `--layout-filmstrip`: `bottom`, `top` or `hidden`.

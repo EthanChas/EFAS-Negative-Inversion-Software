@@ -21,6 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+scanners = ["pyopticfilm>=1.3.9"]   # the Plustek OpticFilm USB driver, for the Scan tab (see docs/scanning.md); without it that backend says what to install and the rest works
 lenses = ["lensfunpy>=1.16"]   # the Lensfun lens database, for the lens corrections in Crop & Rotate (colour fringes, vignetting, a starting distortion); without it they report "not installed"
 
 [project.scripts]

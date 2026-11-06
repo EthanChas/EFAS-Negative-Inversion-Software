@@ -150,6 +150,8 @@ from ...features.scopes import logic as scope_logic
 from . import fold
 from .scope_view import ScopeView, ZoneStrip
 from .tab_header import dress_tab
+from ..scan_controller import ScanController
+from .scan_panels import PrescanDialog, ScanOutputPanel, ScanSetupPanel, ScannerPanel
 from .segmented import SegmentedControl, add_steppers_in
 from .theme_layout import ThemeLayout
 from .pick_better_dialog import PickBetterDialog
@@ -1344,6 +1346,7 @@ class AppWindow(QMainWindow):
         self._tool_rail = ToolRail()
         # in the order a picture is worked on: convert the negative, frame and clean it, tone it, colour it, bring out detail, finish it
         self._tool_rail.add_tab("active", panel_icons.for_tab("active", 18, THEME.text_primary), "Enabled modules")
+        self._tool_rail.add_tab("scan", panel_icons.for_tab("scan", 18, THEME.text_primary), "Scan")
         self._tool_rail.add_tab("negative", panel_icons.for_tab("negative", 18, THEME.text_primary), "Convert")
         self._tool_rail.add_tab("correction", panel_icons.for_tab("correction", 18, THEME.text_primary), "Frame & Clean")
         self._tool_rail.add_tab("exposure", panel_icons.for_tab("exposure", 18, THEME.text_primary), "Tone")
@@ -1356,7 +1359,7 @@ class AppWindow(QMainWindow):
         self._tool_rail.tab_toggled.connect(self._on_tool_tab_toggled)
         tool_row.addWidget(self._tool_rail, 0, Qt.AlignmentFlag.AlignTop)
         self._tab_actions: dict[str, QAction] = {}      # Ctrl+1 ... Ctrl+9: go to a tool tab (the keys are set in apply_keybinds)
-        for tab_id in ("active", "negative", "correction", "exposure", "color", "detail", "watermark", "metadata", "plugins"):
+        for tab_id in ("active", "scan", "negative", "correction", "exposure", "color", "detail", "watermark", "metadata", "plugins"):
             tab_action = QAction(self)
             tab_action.triggered.connect(lambda _c=False, t=tab_id: self.go_to_tool_tab(t))
             self.addAction(tab_action)
@@ -1755,6 +1758,30 @@ class AppWindow(QMainWindow):
         self._metadata_panel = SlideOutPanel(metadata_scroll)
         tool_row.addWidget(self._metadata_panel, 0)
 
+        # the Scan tab: the scanner, what it is set to, a prescan to crop on, and where the scan is saved (after NegPy's Scan tab)
+        self._scan = ScanController()
+        self._scanner_tool = ScannerPanel(self._scan)
+        self._scan_setup_tool = ScanSetupPanel(self._scan)
+        self._scan_output_tool = ScanOutputPanel(self._scan)
+        self._scan_setup_tool.preview_button.clicked.connect(self._open_prescan)
+        self._scan.scan_finished.connect(self._on_scan_finished)
+        scan_content = QWidget()
+        scan_col = QVBoxLayout(scan_content)
+        scan_col.setContentsMargins(0, 0, 0, 0)
+        scan_col.setSpacing(THEME.space_sm)
+        for panel in (self._scanner_tool, self._scan_setup_tool, self._scan_output_tool):
+            scan_col.addWidget(panel)
+        scan_col.addStretch(1)
+        scan_scroll = _ToolListScroll()
+        scan_scroll.setWidgetResizable(True)
+        scan_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scan_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scan_scroll.setMinimumHeight(_TOOL_LIST_MIN_HEIGHT)
+        scan_scroll.setMinimumWidth(_TOOL_LIST_MIN_WIDTH)
+        scan_scroll.setWidget(scan_content)
+        self._scan_panel = SlideOutPanel(scan_scroll)
+        tool_row.addWidget(self._scan_panel, 0)
+
         plugins_content = QWidget()
         plugins_col = QVBoxLayout(plugins_content)
         plugins_col.setContentsMargins(0, 0, 0, 0)
@@ -1769,9 +1796,10 @@ class AppWindow(QMainWindow):
         plugins_scroll.setWidget(plugins_content)
         self._plugins_panel = SlideOutPanel(plugins_scroll)
         tool_row.addWidget(self._plugins_panel, 0)
-        self._tab_columns = {"plugins": plugins_col, "exposure": tools_col, "correction": correction_col, "negative": negative_tools_col,
+        self._tab_columns = {"scan": scan_col, "plugins": plugins_col, "exposure": tools_col, "correction": correction_col, "negative": negative_tools_col,
                              "watermark": watermark_col, "metadata": metadata_col, "color": color_col, "detail": detail_col}
         # each tab opens with its name and what it is for, and its modules sit under named groups (after NegPy's tabs)
+        dress_tab(scan_col, "scan", "Scan", "Scan film with a film scanner: choose the scanner, set it up, preview and crop the frame, and scan it into a folder.")
         dress_tab(negative_tools_col, "negative", "Convert", "Turn the scan into a positive: the film, its base, and how it is metered and printed.")
         dress_tab(correction_col, "correction", "Frame & Clean", "Crop and straighten the picture, then take the dust, scratches and marks off it.",
                   (("Frame", self._crop_tool), ("Clean", self._dust_tool)))
@@ -1787,7 +1815,7 @@ class AppWindow(QMainWindow):
 
         # A module can be as narrow as the sidebar is made: its card follows the sidebar (what is inside it that cannot be that narrow is cut at the card's edge) instead of keeping its natural
         # width and running behind the frame, as every tab did once its controls grew wider than the sidebar's smallest size.
-        for column in (negative_tools_col, correction_col, tools_col, color_col, detail_col, watermark_col, metadata_col, plugins_col):
+        for column in (scan_col, negative_tools_col, correction_col, tools_col, color_col, detail_col, watermark_col, metadata_col, plugins_col):
             for i in range(column.count()):
                 item = column.itemAt(i).widget() if column.itemAt(i) is not None else None
                 if item is not None:
@@ -4536,6 +4564,19 @@ class AppWindow(QMainWindow):
         if dlg.exec():
             self.controller.apply_suggested_film_base(found["rebate"])
 
+    def _open_prescan(self) -> None:
+        """Preview and Crop: the whole frame scanned quickly and the part to scan drawn on it. Apply keeps the crop; Scan keeps it and scans."""
+        dialog = PrescanDialog(self._scan, self)
+        if dialog.exec():
+            self._scan.window_from_crop(dialog.crop())
+            if dialog.scan_now:
+                self._scan.start_scan()
+
+    def _on_scan_finished(self, path: str) -> None:
+        """A scan was saved: open it in the editor when the person asked for that."""
+        if self._scan.open_when_done and os.path.isfile(path):
+            self.open_folder(os.path.dirname(path), prefer=path)
+
     def _on_roll_range_requested(self, action: str) -> None:
         """Measure the density range of the roll's frames for the Noritsu look (Measure the Roll), or forget the folder's (Clear)."""
         if action == "clear":
@@ -5083,6 +5124,7 @@ class AppWindow(QMainWindow):
     def _tool_tab_panels(self) -> dict:
         """The tool tabs' slide-out panels by the id the rail knows them by."""
         return {
+            "scan": self._scan_panel,
             "exposure": self._wb_tools_panel,
             "negative": self._negative_panel,
             "correction": self._correction_panel,
@@ -5694,6 +5736,7 @@ class AppWindow(QMainWindow):
             except RuntimeError:  # already closed with its own X: Qt has deleted it
                 pass
         self._live.set_folders([])
+        self._scan.shutdown()
         self._shutdown_plugins()
         self._measure_timer.stop()
         self.controller.wait_linear_workers()

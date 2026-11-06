@@ -32,6 +32,7 @@ The tag is only in the header. The module's own title (which picks its icon and 
 | Canister Watermark | EFAS | EFAS's original watermarking (a 3D film canister, the camera and lens text and the old text mark), kept as a module of its own beside darktable's Watermark |
 | AI Dust Detection | EFAS | A small neural network (FilmDefectNet, the author's own) |
 | Dust Guard | EFAS | Made for EFAS, after the idea in negaflow's GrainMend of judging each mark by its shape (no code from it) |
+| Scanner, Scan Setup, Scan | NegPy | The Scan tab: scanner backends and the Plustek driver adapter ported from NegPy (GPL-3.0-or-later), its scan parameters, and its prescan-then-crop flow; laid out as EFAS modules (see scanning.md) |
 | Infrared Dust | EFAS | Made for EFAS: a scanner's infrared channel as a dust mask (the idea is that of Digital ICE and iSRD; no code of them or of any scanner software) |
 | Film Dust | Magnus.H | The dust finder of Magnus Holmes's film dust plugin, run unchanged (MIT); EFAS repairs what it finds |
 | Error marking | EFAS | Made for EFAS |

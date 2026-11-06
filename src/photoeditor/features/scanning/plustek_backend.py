@@ -1,0 +1,524 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Ported from NegPy (https://github.com/marcinz606/NegPy, GPL-3.0-or-later, version 0.67.0, commit 04fb7a8): negpy/infrastructure/scanners/plustek_backend.
+# Changes for EFAS: the imports point inside photoeditor.features.scanning; the calibration cache folder is EFAS's own, the install hint names pip, and the module is imported only when the Plustek backend is chosen.
+"""NegPy ``ScannerBackend`` adapter for the pyopticfilm Plustek USB driver."""
+
+from __future__ import annotations
+
+import sys
+import threading
+from collections.abc import Callable
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from .base import (
+    ScannerCapabilities,
+    ScannerDevice,
+    ScannerSession,
+    ScannerUnavailable,
+    TransientScanError,
+)
+from .params import (
+    MAX_N_PASSES,
+    MIN_N_PASSES,
+    MultiExposureMode,
+    ScanMode,
+    ScanParams,
+)
+from pyopticfilm.device.select import model_for_device, model_is_scan_ready
+from pyopticfilm.exceptions import (
+    DeviceNotFoundError,
+    DriverBindingError,
+    PlustekError,
+    ScanCancelled,
+    UsbError,
+)
+from pyopticfilm.logging import get_logger
+from pyopticfilm.scanner import Scanner
+from pyopticfilm.usb.device import UsbDeviceInfo, find_devices, list_devices
+from .result import ScanResult
+
+logger = get_logger(__name__)
+
+
+def _caps_for(model: Any) -> ScannerCapabilities:
+    from pyopticfilm.scan.bringup import PRESCAN_DPI, default_frame_crop_norm, is_gl128_opticfilm
+
+    # Prescan, Multi-Pass and fixed ME are GL128 session features. Other scan-ready leaves
+    # (7600i v1, 7600i v2) report scan_ready but raise on, or ignore, those paths.
+    gl128 = is_gl128_opticfilm(model)
+    multi_exposure = bool(getattr(model, "scan_ready", False) and getattr(model, "exposure_long", None))
+    return ScannerCapabilities(
+        ir_channel=model.supports_infrared,
+        supported_dpi=tuple(sorted(model.resolutions_dpi)),
+        dpi_fixed=True,
+        supported_depths=model.bpp_color,
+        sources=(ScanMode.TRANSPARENCY,),
+        max_area_mm=model.max_area_mm,
+        auto_exposure=False,
+        autofocus=False,
+        prescan=gl128,
+        prescan_dpi=PRESCAN_DPI if gl128 else 0,
+        prescan_mirror_x=bool(getattr(model, "mirror_x", False)) if gl128 else False,
+        prescan_default_crop=default_frame_crop_norm(model) if gl128 else None,
+        multi_exposure=multi_exposure,
+        multi_exposure_fixed=_supports_fixed_me(model) if multi_exposure else False,
+        # Multi-Pass needs no long-exposure register; it is GL128-only in pyopticfilm.
+        max_n_passes=MAX_N_PASSES if gl128 else MIN_N_PASSES,
+        multi_exposure_dpi=tuple(getattr(model, "multi_exposure_resolutions_dpi", ())) if multi_exposure else (),
+        multi_pass_dpi=tuple(getattr(model, "multi_pass_resolutions_dpi", ())) if gl128 else (),
+        adapter_frame_capacity=None,
+        adapter_frame_control=False,
+        can_eject=False,
+        frame_pitch_mm=0.0,
+        exposure_time_us=None,
+    )
+
+
+def _supports_fixed_me(model: Any) -> bool:
+    """Fixed-long multi-exposure (``me_long_mode="fixed"``): GL128 models that carry a
+    ``me_fixed_long_exposure``. GL845 sessions accept the argument but always meter."""
+    from pyopticfilm.scan.bringup import is_gl128_opticfilm
+
+    return bool(is_gl128_opticfilm(model) and getattr(model, "me_fixed_long_exposure", None))
+
+
+def _to_scanner_device(info: UsbDeviceInfo) -> ScannerDevice:
+    model = model_for_device(info.product_id, getattr(info, "bcd_device", 0))
+    return ScannerDevice(
+        id=info.device_id,
+        vendor=model.vendor,
+        model=model.model,
+        capabilities=_caps_for(model),
+    )
+
+
+def _safe_progress(
+    progress: Callable[[float, str], None] | None,
+    value: float,
+    phase: str = "Scanning",
+) -> None:
+    if progress is None:
+        return
+    with suppress(Exception):
+        progress(max(0.0, min(1.0, float(value))), phase)
+
+
+def _gl128_me_pass_layout(*, capture_ir: bool, multi_exposure: bool, n_passes: int = 1) -> tuple[int, int] | None:
+    """(n_early, n_pass): physical passes before, and total physical passes across, the single
+    short→long exposure-change boundary. Every repeat within a slot shares one exposure — no
+    pyopticfilm-side "preparing" moment between repeats — so there is exactly one boundary
+    regardless of ``n_passes``: all short-slot repeats (+ the optional IR pass) happen first,
+    then all long-slot repeats. Collapses to the pre-Multi-Pass ``(2,3)``/``(1,2)`` layout at
+    ``n_passes=1``."""
+    if not multi_exposure:
+        return None
+    ir_extra = 1 if capture_ir else 0
+    n_early = ir_extra + n_passes
+    return n_early, n_early + n_passes
+
+
+def _make_scan_progress(
+    progress: Callable[[float, str], None] | None,
+    *,
+    multi_exposure: bool,
+    capture_ir: bool,
+    n_passes: int = 1,
+) -> Callable[[float], None]:
+    layout = _gl128_me_pass_layout(capture_ir=capture_ir, multi_exposure=multi_exposure, n_passes=n_passes)
+    if layout is None:
+
+        def scan_progress(p: float) -> None:
+            _safe_progress(progress, 0.1 + 0.9 * p)
+
+        return scan_progress
+
+    n_early, n_pass = layout
+    plateau = n_early / n_pass
+    state = {"long_started": False}
+
+    def scan_progress(p: float) -> None:
+        frac = min(1.0, max(0.0, float(p)))
+        if frac >= 1.0 - 1e-9:
+            _safe_progress(progress, 0.85, "Merging exposures")
+            return
+        if frac > plateau + 1e-6:
+            state["long_started"] = True
+            _safe_progress(progress, 0.10 + 0.72 * frac, "Scanning")
+        elif abs(frac - plateau) < 1e-6 and not state["long_started"]:
+            _safe_progress(progress, 0.83, "Preparing long exposure")
+        else:
+            _safe_progress(progress, 0.10 + 0.72 * frac, "Scanning")
+
+    return scan_progress
+
+
+def _validate_params(params: ScanParams, *, model: Any | None = None) -> None:
+    from pyopticfilm.device.model_8200i import MODEL_8200I
+
+    dpi = int(params.dpi)
+    depth = int(params.depth)
+    resolutions = getattr(model, "resolutions_dpi", None) if model is not None else None
+    bpp = getattr(model, "bpp_color", None) if model is not None else None
+    if not isinstance(resolutions, (tuple, list)) or not resolutions:
+        resolutions = MODEL_8200I.resolutions_dpi
+    if not isinstance(bpp, (tuple, list)) or not bpp:
+        bpp = MODEL_8200I.bpp_color
+    if dpi not in resolutions:
+        raise RuntimeError(f"Unsupported dpi={dpi}; supported={sorted(resolutions)}")
+    if depth not in bpp:
+        raise RuntimeError(f"Unsupported depth={depth}; supported={sorted(bpp)}")
+
+    if params.frame is not None:
+        raise RuntimeError(f"Frame {params.frame} requested but the device has no frame-selection option")
+    if params.auto_exposure:
+        raise RuntimeError("Auto-exposure requested but the device has no 'ae' option")
+    if params.autofocus:
+        raise RuntimeError("Autofocus requested but the device has no autofocus option")
+    if params.capture_ir and model is not None and getattr(model, "supports_infrared", None) is False:
+        raise RuntimeError(f"{getattr(model, 'model', 'device')} does not support infrared")
+    if params.capture_ir and model is not None:
+        ir_resolutions = getattr(model, "infrared_resolutions_dpi", None)
+        if isinstance(ir_resolutions, (tuple, list)) and ir_resolutions and dpi not in ir_resolutions:
+            raise RuntimeError(
+                f"{getattr(model, 'model', 'device')} scans infrared at {', '.join(str(d) for d in sorted(ir_resolutions))} dpi"
+            )
+    mode = params.multi_exposure_mode
+    if mode != MultiExposureMode.OFF and model is not None and not getattr(model, "exposure_long", None):
+        raise RuntimeError(f"{getattr(model, 'model', 'device')} does not support multi-exposure")
+    if mode == MultiExposureMode.FIXED and model is not None and not _supports_fixed_me(model):
+        raise RuntimeError(f"{getattr(model, 'model', 'device')} does not support Fixed Multi-Exposure")
+    if not (MIN_N_PASSES <= params.n_passes <= MAX_N_PASSES):
+        raise RuntimeError(f"n_passes={params.n_passes} out of range ({MIN_N_PASSES}-{MAX_N_PASSES})")
+    if params.n_passes > 1:
+        from pyopticfilm.scan.bringup import is_gl128_opticfilm
+
+        if model is not None and not is_gl128_opticfilm(model):
+            raise RuntimeError(f"{getattr(model, 'model', 'device')} does not support Multi-Pass")
+        if params.capture_ir:
+            raise RuntimeError("IR and Multi-Pass cannot be combined yet — scan IR separately, or set Passes to 1.")
+    if (mode != MultiExposureMode.OFF or params.n_passes > 1) and model is not None:
+        from pyopticfilm.scan.session_gl128 import gl128_multi_pass_allowed
+
+        if not gl128_multi_pass_allowed(model, dpi):
+            raise RuntimeError(
+                f"Multi-Exposure and Multi-Pass are not available at {dpi} dpi on "
+                f"{getattr(model, 'model', 'this device')}. Choose a lower resolution."
+            )
+
+
+class PlustekSession:
+    """Exclusive device hold for batch workflows."""
+
+    def __init__(
+        self,
+        backend: PlustekBackend,
+        device_id: str,
+        scanner: Scanner,
+    ) -> None:
+        self.device_id = device_id
+        self._backend = backend
+        self._scanner = scanner
+        self._closed = False
+
+    def scan(
+        self,
+        params: ScanParams,
+        progress: Callable[[float, str], None],
+        cancel: threading.Event,
+    ) -> ScanResult:
+        if self._closed:
+            raise RuntimeError(f"Scanner session for {self.device_id} is closed")
+        return self._backend._scan_on_scanner(self._scanner, params, progress, cancel)
+
+    def eject(self) -> bool:
+        if self._closed:
+            raise RuntimeError(f"Scanner session for {self.device_id} is closed")
+        self.close()
+        return False
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._scanner.close()
+        finally:
+            self._backend._release_session(self)
+
+    def __enter__(self) -> PlustekSession:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+class PlustekBackend:
+    """ScannerBackend for Plustek OpticFilm scanners (pyopticfilm)."""
+
+    def __init__(self, *, calib_cache: Path | None = None) -> None:
+        try:
+            import usb.core  # noqa: F401
+        except ImportError as exc:
+            raise ScannerUnavailable(
+                "Plustek USB needs pyopticfilm (pip install pyopticfilm). "
+                "On Windows, bind the scanner's USB id to WinUSB with Zadig (see docs/scanning.md) — "
+                "e.g. 07b3:1825 (8200i SE), 07b3:1824 (8100 V2), 07b3:181f (8300i SE), or 07b3:0c3b (7600i v1 and v2)."
+            ) from exc
+        self._calib_cache = calib_cache
+        self._sessions: dict[str, PlustekSession] = {}
+
+    def list_devices(self) -> list[ScannerDevice]:
+        try:
+            devices = [_to_scanner_device(d) for d in find_devices(supported_only=True)]
+        except DeviceNotFoundError:
+            return []
+        except DriverBindingError as exc:
+            raise ScannerUnavailable(str(exc)) from exc
+        return [d for d in devices if d.capabilities.sources]
+
+    def refresh_devices(self) -> list[ScannerDevice]:
+        return self.list_devices()
+
+    def open_session(self, device_id: str) -> ScannerSession:
+        if device_id in self._sessions:
+            raise RuntimeError(f"Device already held in a session: {device_id}")
+        self._ensure_known_device(device_id)
+        try:
+            scanner = Scanner.open(device_id, calib_cache=self._calib_cache)
+            if not scanner.asic._initialized:
+                scanner.asic.init()
+            if not scanner.asic.is_at_home():
+                scanner.home()
+        except DriverBindingError as exc:
+            raise ScannerUnavailable(str(exc)) from exc
+        except UsbError as exc:
+            raise TransientScanError(str(exc)) from exc
+        except DeviceNotFoundError as exc:
+            raise RuntimeError(f"Unknown or disconnected device: {device_id}") from exc
+
+        session = PlustekSession(self, device_id, scanner)
+        self._sessions[device_id] = session
+        return session
+
+    def _release_session(self, session: PlustekSession) -> None:
+        self._sessions.pop(session.device_id, None)
+
+    def scan(
+        self,
+        device_id: str,
+        params: ScanParams,
+        progress: Callable[[float, str], None],
+        cancel: threading.Event,
+    ) -> ScanResult:
+        if device_id in self._sessions:
+            raise RuntimeError(f"Device {device_id} is held by an open session; use session.scan()")
+        self._ensure_known_device(device_id)
+        try:
+            with Scanner.open(device_id, calib_cache=self._calib_cache) as scanner:
+                if not scanner.asic._initialized:
+                    scanner.asic.init()
+                if not scanner.asic.is_at_home():
+                    scanner.home()
+                return self._scan_on_scanner(scanner, params, progress, cancel)
+        except TransientScanError:
+            raise
+        except ScannerUnavailable:
+            raise
+        except DriverBindingError as exc:
+            raise TransientScanError(str(exc)) from exc
+        except UsbError as exc:
+            raise TransientScanError(str(exc)) from exc
+        except DeviceNotFoundError as exc:
+            raise RuntimeError(f"Unknown or disconnected device: {device_id}") from exc
+
+    def eject(self, device_id: str) -> bool:
+        del device_id
+        return False
+
+    def _ensure_known_device(self, device_id: str) -> None:
+        ids = {d.device_id for d in find_devices(supported_only=True)}
+        if device_id in ids:
+            return
+        known = {d.device_id: d for d in list_devices()}
+        if device_id in known:
+            raise RuntimeError(
+                f"{device_id} is not a supported Plustek film scanner "
+                "(e.g. 07b3:1825 8200i SE, 07b3:1824 8100 V2, 07b3:181f 8300i SE, 07b3:0c3b 7600i v1 and v2)."
+            )
+        raise RuntimeError(f"Unknown or disconnected device: {device_id}")
+
+    def _scan_on_scanner(
+        self,
+        scanner: Scanner,
+        params: ScanParams,
+        progress: Callable[[float, str], None],
+        cancel: threading.Event,
+    ) -> ScanResult:
+        if not model_is_scan_ready(scanner.model):
+            msg = (
+                f"{scanner.model.model} ({scanner.model.asic}) cannot scan with "
+                "pyOpticfilm in this release — only scan-ready pyopticfilm models are supported. "
+                "See the pyopticfilm release notes for the current list."
+            )
+            if sys.platform != "win32":
+                msg += " Try Backend → SANE if that backend lists this scanner."
+            raise RuntimeError(msg)
+        _validate_params(params, model=scanner.model)
+        dpi = int(params.dpi)
+        capture_ir = bool(params.capture_ir)
+        me_mode = params.multi_exposure_mode
+        multi_exposure = me_mode != MultiExposureMode.OFF
+        n_passes = int(params.n_passes)
+        window = params.window
+        geometry = self._default_scan_geometry(scanner, dpi=dpi, window=window)
+
+        _safe_progress(progress, 0.0)
+        if cancel.is_set():
+            raise RuntimeError("Scan cancelled before start")
+
+        try:
+            self._ensure_colour_calib(
+                scanner,
+                dpi=dpi,
+                window=window,
+                geometry=geometry,
+                progress=progress,
+                cancel=cancel,
+            )
+
+            scan_progress = _make_scan_progress(
+                progress,
+                multi_exposure=multi_exposure,
+                capture_ir=capture_ir,
+                n_passes=n_passes,
+            )
+
+            def on_status(status: str) -> None:
+                if status == "priming":
+                    _safe_progress(progress, 0.05, "Priming")
+                elif status == "scanning":
+                    _safe_progress(progress, 0.1, "Scanning")
+                # "prime_skipped" when gl128_prime is off (default on both GL128 models).
+
+            scan_area = None if geometry is not None else window
+            rgb_image = scanner.scan(
+                resolution=dpi,
+                mode="color",
+                area=scan_area,
+                geometry=geometry,
+                progress=scan_progress,
+                cancel=cancel,
+                on_status=on_status,
+                multi_exposure=multi_exposure,
+                me_long_mode="fixed" if me_mode == MultiExposureMode.FIXED else "adaptive",
+                infrared=capture_ir,
+                align_passes=True,
+                n_passes=n_passes,
+            )
+            ir_plane = np.asarray(rgb_image.ir) if capture_ir and rgb_image.ir is not None else None
+        except ScanCancelled as exc:
+            raise RuntimeError("Scan cancelled") from exc
+        except UsbError as exc:
+            raise TransientScanError(str(exc)) from exc
+        except PlustekError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+        if not multi_exposure:
+            _safe_progress(progress, 1.0)
+        return ScanResult(
+            rgb=np.asarray(rgb_image.rgb),
+            ir=ir_plane,
+            dpi=dpi,
+            device_model=rgb_image.device_model or f"{scanner.model.vendor} {scanner.model.model}",
+            ir_valid_mask=None,
+        )
+
+    @staticmethod
+    def _ensure_colour_calib(
+        scanner: Scanner,
+        *,
+        dpi: int,
+        window: tuple[float, float, float, float] | None,
+        geometry: object | None,
+        progress: Callable[[float, str], None],
+        cancel: threading.Event,
+    ) -> None:
+        """Home ASIC shading before the colour feed (apply cache or measure).
+
+        Progress uses 0–0.1 so a cold measure does not look hung. Film may stay
+        loaded — shading runs at home before position feeds, like SilverFast.
+        GL128 only: other scan-ready leaves (7600i v1, 7600i v2) calibrate live in-scan.
+        """
+        if cancel.is_set():
+            raise RuntimeError("Scan cancelled before start")
+        _safe_progress(progress, 0.02, "Calibrating")
+        from pyopticfilm.exceptions import CalibrationError
+        from pyopticfilm.scan.bringup import bringup_scan_geometry, is_gl128_opticfilm
+        from pyopticfilm.scan.geometry import ScanGeometry
+
+        if not is_gl128_opticfilm(scanner.model):
+            _safe_progress(progress, 0.1, "Calibrating")
+            return
+
+        geo = geometry if isinstance(geometry, ScanGeometry) else None
+        if geo is None and window is not None:
+            from pyopticfilm.scan.geometry import compute_geometry
+
+            geo = compute_geometry(dpi, model=scanner.model, area=window)
+        if geo is None:
+            geo, _ = bringup_scan_geometry(scanner.model, dpi, profile="preview_safe")
+        if geo is None:
+            _safe_progress(progress, 0.1, "Calibrating")
+            return
+
+        asic = scanner.asic
+        calibrator = scanner.calibrator
+        hit = calibrator.find_for_scan(method="transparency", geometry=geo)
+        if hit is not None and hit.has_asic_blob and getattr(asic, "asic_shading_ready", False):
+            _safe_progress(progress, 0.1, "Calibrating")
+            return
+
+        logger.info("Ensuring colour ASIC shading for dpi=%d", dpi)
+        try:
+            # Prefer ensure (apply or measure); Scanner.calibrate also parks motor.
+            was_armed = scanner._bringup_motor_armed
+            try:
+                if getattr(scanner.model, "asic", "") == "GL128":
+                    scanner.disarm_bringup_motor()
+                    # Calibration measured on the power-up clock clips the white strip.
+                    asic.enter_scan_clock()
+                calibrator.ensure_colour_asic_shading(geo)
+            finally:
+                if was_armed:
+                    scanner.arm_bringup_motor()
+        except CalibrationError as exc:
+            raise RuntimeError(str(exc)) from exc
+        if cancel.is_set():
+            raise RuntimeError("Scan cancelled")
+        _safe_progress(progress, 0.1, "Calibrating")
+
+    @staticmethod
+    def _default_scan_geometry(
+        scanner: Scanner,
+        *,
+        dpi: int,
+        window: tuple[float, float, float, float] | None,
+    ) -> object | None:
+        """Lab Full-window or crop geometry for GL128 scan-ready models (forced into scan)."""
+        from pyopticfilm.scan.bringup import (
+            bringup_scan_geometry,
+            crop_scan_geometry,
+            is_gl128_opticfilm,
+        )
+
+        if not is_gl128_opticfilm(scanner.model):
+            return None
+        if window is not None:
+            geometry, _meta = crop_scan_geometry(scanner.model, dpi, window)
+            return geometry
+        geometry, _meta = bringup_scan_geometry(scanner.model, dpi, profile="preview_safe")
+        return geometry

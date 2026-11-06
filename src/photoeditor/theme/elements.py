@@ -93,7 +93,7 @@ _number("icon_size_percent", _G, "how large the icons are drawn, as a percentage
 # ---------------------------------------------------------------- layout: where things sit
 _G = "Layout"
 LEFT_PANELS = ("library", "tagging", "history", "masks", "snapshots", "versions", "presets", "export")
-TOOL_TABS = ("active", "negative", "correction", "exposure", "color", "detail", "watermark", "metadata", "plugins")
+TOOL_TABS = ("active", "scan", "negative", "correction", "exposure", "color", "detail", "watermark", "metadata", "plugins")
 _add("layout_left_panels", "list", _G, "the panels in the column beside the picture, top to bottom; one that is left out is not shown (library, tagging, history, masks, snapshots, versions, presets, export)",
      ",".join(LEFT_PANELS), choices=LEFT_PANELS)
 _add("layout_tool_tabs", "list", _G, "the tabs of the tool rail, top to bottom; one that is left out is not shown (active, negative, correction, exposure, color, detail, watermark, metadata, plugins)",
