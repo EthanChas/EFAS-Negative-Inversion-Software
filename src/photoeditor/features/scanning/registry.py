@@ -17,12 +17,24 @@ def simulated_enabled() -> bool:
     return os.environ.get("PHOTOEDITOR_SIMULATED_SCANNER", "").strip().lower() in ("1", "on", "true", "yes")
 
 
+def driver_missing(backend_id: str) -> bool:
+    """Whether a backend's driver is not on this computer (only the Plustek one has a driver to install)."""
+    if backend_id != "plustek":
+        return False
+    from . import driver_install
+
+    return not driver_install.available()
+
+
 def _make_plustek() -> ScannerBackend:
+    from . import driver_install
+
+    driver_install.activate()      # (a copy the Install button put in EFAS's own folder)
     try:
         from .plustek_backend import PlustekBackend
     except ImportError as exc:
         raise ScannerUnavailable(
-            "The Plustek driver is not installed. Install it with: pip install pyopticfilm. "
+            "The Plustek driver is not installed. Press Install the Plustek Driver, or install it with: pip install pyopticfilm. "
             "On Windows the scanner must also be bound to WinUSB with Zadig (see docs/scanning.md): 07b3:1825 is the 8200i SE, 07b3:1824 the 8100 V2, "
             "07b3:181f the 8300i SE and 07b3:0c3b the 7600i."
         ) from exc

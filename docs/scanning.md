@@ -23,7 +23,7 @@ NegPy talks to Plustek OpticFilm scanners through the [pyopticfilm](https://gith
 pip install pyopticfilm
 ```
 
-(or `pip install -e .[scanners]` from a source copy). It names these scanners: the OpticFilm **8200i SE** (USB id 07B3:1825), **8100 V2** (07B3:1824), **8300i SE** (07B3:181F) and the **7600i** (07B3:0C3B, two versions). It scans at the resolutions the model has (the 8200i: 900 to 7200 dpi), in 16 bits, with infrared.
+(or `pip install -e .[scanners]` from a source copy), or press **Install the Plustek Driver...** in the Scanner panel, which shows while the driver is missing. The button looks up the files on pypi.org, tells you what it will download (the driver, pyusb and, on Windows, libusb-package: under 1 MB in all, with their licences, and from where), and downloads them only when you say Yes. Each file is checked against the checksum pypi.org lists, and only the packages' own folders are unpacked, into EFAS's own folder (`engines/plustek` in the data folder): nothing is installed into Python. When it is done the scanners are looked for again. The Windows build of EFAS already carries the driver, so there the button does not show. It names these scanners: the OpticFilm **8200i SE** (USB id 07B3:1825), **8100 V2** (07B3:1824), **8300i SE** (07B3:181F) and the **7600i** (07B3:0C3B, two versions). It scans at the resolutions the model has (the 8200i: 900 to 7200 dpi), in 16 bits, with infrared.
 
 **On Windows the scanner has to be handed to a different driver first.** pyopticfilm reaches the scanner through libusb, which needs the scanner bound to **WinUSB** (or libusbK), not Plustek's own driver:
 

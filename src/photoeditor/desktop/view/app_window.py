@@ -1764,6 +1764,8 @@ class AppWindow(QMainWindow):
         self._scan_setup_tool = ScanSetupPanel(self._scan)
         self._scan_output_tool = ScanOutputPanel(self._scan)
         self._scan_setup_tool.preview_button.clicked.connect(self._open_prescan)
+        self._scanner_tool.install_requested.connect(self._scan.find_driver_plan)
+        self._scan.driver_plan_ready.connect(self._on_driver_plan)
         self._scan.scan_finished.connect(self._on_scan_finished)
         scan_content = QWidget()
         scan_col = QVBoxLayout(scan_content)
@@ -4563,6 +4565,20 @@ class AppWindow(QMainWindow):
         dlg = RebateDialog(found["raw"], found["rebate"], self)
         if dlg.exec():
             self.controller.apply_suggested_film_base(found["rebate"])
+
+    def _on_driver_plan(self, plan) -> None:
+        """The Plustek driver's files were found on pypi.org: say what is downloaded and from where, and only on a Yes download them."""
+        from ...features.scanning import driver_install
+
+        licences = {name: licence for name, _folder, licence in driver_install.wanted()}
+        lines = "\n".join(f"  {w.name} ({w.size_mb} MB, version {w.version}, {licences.get(w.name.split('-')[0].replace('_', '-').lower(), '')})" for w in plan)
+        ask = QMessageBox.question(
+            self, "Install the Plustek driver",
+            f"The Scan tab reaches Plustek OpticFilm scanners through pyopticfilm, a separate open-source driver.\n\nEFAS will download these files from pypi.org and check each against the checksum pypi.org lists:\n\n{lines}\n\n"
+            f"They are unpacked into EFAS's own folder ({driver_install.home()}); nothing is installed into Python or anywhere else, and nothing else is sent or downloaded. "
+            "This does not change the scanner's USB driver: on Windows that is still done with Zadig (see docs/scanning.md).\n\nContinue?")
+        if ask == QMessageBox.StandardButton.Yes:
+            self._scan.start_driver_install(plan)
 
     def _open_prescan(self) -> None:
         """Preview and Crop: the whole frame scanned quickly and the part to scan drawn on it. Apply keeps the crop; Scan keeps it and scans."""

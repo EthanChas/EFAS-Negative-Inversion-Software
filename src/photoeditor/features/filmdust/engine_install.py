@@ -114,25 +114,25 @@ def _safe(name: str) -> bool:
     return bool(name) and not name.startswith(("/", "\\")) and ".." not in name.replace("\\", "/").split("/") and ":" not in name.split("/")[0]
 
 
-def _package_path(name: str) -> str | None:
+def _package_path(name: str, package: str = IMPORT_NAME) -> str | None:
     """Where a file of the wheel goes inside the package folder's parent, or None for a file that is not the package's. A wheel holds the package either at its top or, as mini-racer's does, under
     `<name>.data/purelib/` (or `platlib/`), which pip moves into place when it installs."""
     parts = name.split("/")
-    if len(parts) > 3 and parts[0].endswith(".data") and parts[1] in ("purelib", "platlib") and parts[2] == IMPORT_NAME:
+    if len(parts) > 3 and parts[0].endswith(".data") and parts[1] in ("purelib", "platlib") and parts[2] == package:
         return "/".join(parts[2:])
-    if parts[0] == IMPORT_NAME and len(parts) > 1:
+    if parts[0] == package and len(parts) > 1:
         return name
     return None
 
 
-def unpack(wheel_path: str, target: str) -> int:
-    """Unpack the `py_mini_racer` folder of a wheel into `target`. Returns how many files. Refuses a file that would land outside it."""
+def unpack(wheel_path: str, target: str, package: str = IMPORT_NAME) -> int:
+    """Unpack the `py_mini_racer` folder (or the folder of `package`) of a wheel into `target`. Returns how many files. Refuses a file that would land outside it."""
     count = 0
     with zipfile.ZipFile(wheel_path) as z:
-        wanted = [(n, _package_path(n)) for n in z.namelist() if not n.endswith("/")]
+        wanted = [(n, _package_path(n, package)) for n in z.namelist() if not n.endswith("/")]
         wanted = [(n, rel) for n, rel in wanted if rel is not None]
         if not wanted:
-            raise InstallError("The downloaded file has no mini-racer package in it.")
+            raise InstallError(f"The downloaded file has no {'mini-racer' if package == IMPORT_NAME else package} package in it.")
         for name, rel in wanted:
             if not _safe(rel):
                 raise InstallError("The downloaded file holds a path it should not.")

@@ -43,7 +43,9 @@ def _hint(text: str = "") -> QLabel:
 
 
 class ScannerPanel(CollapsiblePanel):
-    """Scanner: the backend (the driver a scanner is reached through), the scanner, and a Refresh to look again."""
+    """Scanner: the backend (the driver a scanner is reached through), the scanner, and a Refresh to look again. Where the Plustek driver is not on this computer it offers to install it."""
+
+    install_requested = pyqtSignal()
 
     def __init__(self, scan: ScanController, parent: QWidget | None = None):
         super().__init__(
@@ -67,11 +69,21 @@ class ScannerPanel(CollapsiblePanel):
         self._refresh.setToolTip("Look for scanners that are plugged in and powered")
         self._refresh.clicked.connect(lambda _c=False: scan.refresh_devices())
         body.addWidget(self._refresh)
+        self._install = QPushButton("Install the Plustek Driver...")
+        self._install.setToolTip("Downloads the Plustek driver (pyopticfilm, with the USB packages it needs: under 1 MB) from pypi.org into EFAS's own folder. You are told what and from where first.")
+        self._install.clicked.connect(self.install_requested)
+        self._install.hide()
+        body.addWidget(self._install)
         self._status = _hint()
         body.addWidget(self._status)
         scan.devices_changed.connect(self._fill)
         scan.state_changed.connect(self._update)
+        scan.progress.connect(self._on_progress)
         self._fill()
+
+    def _on_progress(self, _fraction: float, phase: str) -> None:
+        if self._scan.kind == "install":
+            self._status.setText(f"{phase}...")
 
     def _device_chosen(self, _index: int) -> None:
         ident = self._device.currentData()
@@ -97,7 +109,13 @@ class ScannerPanel(CollapsiblePanel):
         for w in (self._backend, self._device, self._refresh):
             w.setEnabled(idle)
         self._device.setEnabled(idle and bool(self._scan.devices))
-        self._status.setText(self._scan.message if self._scan.devices or self._scan.error or self._scan.message else "")
+        missing = self._scan.driver_missing()
+        self._install.setVisible(missing)
+        self._install.setEnabled(idle)
+        text = self._scan.message
+        if missing and idle and not self._scan.error and (not text or text.startswith(("Press Refresh", "Cancelled", "Looking up"))):
+            text = "The Plustek driver is not installed on this computer. Install it below: you are told what is downloaded, and from where, first."
+        self._status.setText(text)
 
 
 class ScanSetupPanel(CollapsiblePanel):

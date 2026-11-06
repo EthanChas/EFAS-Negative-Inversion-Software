@@ -8,7 +8,7 @@ import numpy as np
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
 from ..features.scanning import options as scan_options
-from ..features.scanning import registry, writer
+from ..features.scanning import driver_install, registry, writer
 from ..features.scanning.base import ScannerCapabilities, ScannerDevice, ScannerUnavailable, TransientScanError
 from ..features.scanning.params import ScanParams, crop_to_scan_window
 from ..features.settings import logic as app_settings
@@ -67,6 +67,7 @@ class ScanController(QObject):
     progress = pyqtSignal(float, str)
     prescan_ready = pyqtSignal(object)          # an 8-bit picture
     scan_finished = pyqtSignal(str)             # the path of the file that was saved
+    driver_plan_ready = pyqtSignal(object)      # the files the Plustek driver needs, as found on pypi.org (a list of Wheel), or a sentence when they could not be
     failed = pyqtSignal(str)
 
     def __init__(self):
@@ -163,6 +164,42 @@ class ScanController(QObject):
         if text != "Cancelled.":
             self.failed.emit(text)
         self.state_changed.emit()
+
+    # ------------------------------------------------------------ the Plustek driver
+    def driver_missing(self) -> bool:
+        return registry.driver_missing(self.backend_id)
+
+    def find_driver_plan(self) -> bool:
+        """Ask pypi.org which files the Plustek driver needs on this computer; driver_plan_ready says (nothing is downloaded until start_driver_install)."""
+        self.message = "Looking up the Plustek driver on pypi.org..."
+
+        def work(_progress, _cancel):
+            return driver_install.find_plan()
+
+        def done(plan):
+            self.message = ""
+            self.driver_plan_ready.emit(plan)
+
+        return self._start("lookup", work, done)
+
+    def start_driver_install(self, plan) -> bool:
+        """Download the files in `plan`, check them and unpack them into EFAS's folder; the scanners are looked for again when it is done."""
+        self.message = "Installing the Plustek driver..."
+
+        def work(progress, cancel):
+            driver_install.install(plan, progress=lambda done, total, words: progress(done / max(1, total), words), cancelled=cancel.is_set)
+
+        def done(_value):
+            self.message = "The Plustek driver is installed."
+            self.devices_changed.emit()
+            self.refresh_devices()
+
+        return self._start("install", work, done)
+
+    @property
+    def kind(self) -> str:
+        """What the running job is: devices, prescan, scan, lookup or install (\"\" when none)."""
+        return self._kind if self.busy else ""
 
     def refresh_devices(self) -> bool:
         backend_id = self.backend_id
