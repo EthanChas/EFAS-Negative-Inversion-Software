@@ -13,6 +13,7 @@ from ...features.geometry.guides import CropGuide, guide_shapes
 from ...features.retouch.curve import smooth_path
 from .bevel_widgets import BevelPanel
 from .loading_overlay import ExportIndicator, HqIndicator
+from .navigator import ImageNavigator, partly_hidden, visible_part
 from .peaking_slider import PeakingSlider
 
 _PLACEHOLDER_TEXT = "No image open.\nUse File → Open Image... to get started."
@@ -1351,6 +1352,12 @@ class ImageView(QWidget):
 
         self._hq_indicator = HqIndicator(self)
         self._export_indicator = ExportIndicator(self)
+        self.navigator = ImageNavigator(self)      # the corner map while the picture is zoomed past the window
+        self.navigator.center_requested.connect(self.center_on)
+        self.navigator.wheeled.connect(self._on_wheel_zoom)
+        for bar in (self._scroll.horizontalScrollBar(), self._scroll.verticalScrollBar()):
+            bar.valueChanged.connect(self._sync_navigator)
+            bar.rangeChanged.connect(self._sync_navigator)
         self.peaking_slider = PeakingSlider(self)
         self._peaking_anchor = None
         self._pixmap: QPixmap | None = None
@@ -1461,8 +1468,44 @@ class ImageView(QWidget):
     def end_export_progress(self) -> None:
         self._export_indicator.finish()
 
+    def center_on(self, nx: float, ny: float) -> None:
+        """Scroll so the point (nx, ny), each 0 to 1 across the picture, is in the middle of the window."""
+        if self._pixmap is None:
+            return
+        hbar, vbar = self._scroll.horizontalScrollBar(), self._scroll.verticalScrollBar()
+        size, viewport = self._label.size(), self._scroll.viewport().size()
+        hbar.setValue(round(nx * size.width() - viewport.width() / 2))
+        vbar.setValue(round(ny * size.height() - viewport.height() / 2))
+
+    def _sync_navigator(self, *_args) -> None:
+        """Show the corner map while part of the picture is off screen, hide it otherwise (and while the crop frame is up)."""
+        nav = self.navigator
+        pixmap = self._pixmap
+        visible = QRectF()
+        if pixmap is not None and not pixmap.isNull() and not self._label._crop_mode:
+            visible = visible_part(QRectF(self._label.geometry()), QRectF(self._scroll.viewport().rect()))
+        if not partly_hidden(visible):
+            if nav.isVisible():
+                nav.hide()
+            return
+        nav.set_view(pixmap, pixmap.width() / max(1, pixmap.height()), visible)
+        nav.set_caption(f"{round(self._fit_scale * self._zoom * 100)}%")
+        if not nav.isVisible():
+            nav.show()
+            nav.wake()
+        self._place_badge()
+        nav.raise_()
+
     def _place_badge(self) -> None:
         ind = self._hq_indicator
+        nav = self.navigator
+        size = nav.sizeHint()
+        nav.resize(size)
+        right = 16 + (self._scroll.verticalScrollBar().width() if self._scroll.verticalScrollBar().isVisible() else 0)
+        bottom = 16 + (self._scroll.horizontalScrollBar().height() if self._scroll.horizontalScrollBar().isVisible() else 0)
+        if ind.isVisible():
+            bottom += ind.height() + 8
+        nav.move(self.width() - size.width() - right, self.height() - size.height() - bottom)
         ind.move(self.width() - ind.width() - 16, self.height() - ind.height() - 16)
         self._export_indicator.move(16, 16)
         slider = self.peaking_slider
@@ -1513,11 +1556,13 @@ class ImageView(QWidget):
         self._zoom = 1.0
         self._apply_zoom()
         self._label.set_crop_mode(True, cursor, initial_rect)
+        self._sync_navigator()
 
     def exit_crop_mode(self, pixels: np.ndarray) -> None:
         """Back to showing the real (post-crop) image - whatever crop was last applied is already baked into pixels."""
         self._label.set_crop_mode(False)
         self.update_pixels(pixels)
+        self._sync_navigator()
 
     def clear_crop_selection(self) -> None:
         """Drops the crop overlay's rect directly (Clear Crop), without a
@@ -1537,6 +1582,7 @@ class ImageView(QWidget):
         self._label.setMaximumSize(_NO_MAX, _NO_MAX)
         self._label.setText(_PLACEHOLDER_TEXT)
         self._scroll.setWidgetResizable(True)
+        self.navigator.hide()
 
     def reset_zoom(self) -> None:
         """The bottom-bar Reset button - back to fit-to-viewport, recomputed
@@ -1615,4 +1661,5 @@ class ImageView(QWidget):
         self._label.setPixmap(scaled)
         self._label.setFixedSize(scaled.size())
         self._label.set_scale(scale)
+        self._sync_navigator()
         self.zoom_changed.emit(scale * 100)
