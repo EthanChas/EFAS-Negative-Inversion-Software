@@ -8,9 +8,9 @@ Graphite take the **accent colour** you choose; the other three have their own. 
 
 ## Making your own theme
 
-A theme is a plain CSS file. The quickest start: choose a theme, press **Export theme...**, edit the saved `.css` file in any text editor, then press
-**Import theme file...**. The file is checked first; if something is wrong you are told which line and why, and nothing is imported. Imported themes live
-in the `themes` folder inside the program's data folder (**Open themes folder** shows it) and appear as cards next to the built-in ones. **Remove theme**
+A theme is a plain CSS file. The quickest start: choose a theme, press **Export file...**, edit the saved `.css` file in any text editor, then press
+**Import file...**. The file is checked first; if something is wrong you are told which line and why, and nothing is imported. Imported themes live
+in the `themes` folder inside the program's data folder (**Themes folder** shows it) and appear as cards next to the built-in ones. **Remove theme**
 deletes an imported one.
 
 A theme file has two parts.
@@ -116,7 +116,7 @@ export writes every one of them, with what it does, as a starting point; `var(--
 | Setting | Values | What it is |
 |---|---|---|
 | `--layout-left-panels` | a list: library, tagging, history, masks, snapshots, versions, presets, export | The panels in the column beside the picture, top to bottom; one that is left out is not shown (library, tagging, history, masks, snapshots, versions, presets, export). Default: all, in the order above. |
-| `--layout-tool-tabs` | a list: active, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins | The tabs of the tool rail, top to bottom; one that is left out is not shown (active, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins). Default: all, in the order above. |
+| `--layout-tool-tabs` | a list: active, quick, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins | The tabs of the tool rail, top to bottom; one that is left out is not shown (active, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins). Default: all, in the order above. |
 | `--layout-side-panels` | left / right | Which side of the picture the column of panels is on; the modules go on the other (left or right). Default: left. |
 | `--layout-tool-rail` | left / right | Which side of the modules their tab rail is on (left or right). Default: left. |
 | `--layout-filmstrip` | bottom / top / hidden | Where the filmstrip of the folder's photos is (bottom, top or hidden). Default: bottom. |
@@ -145,7 +145,7 @@ A theme can change the icons three ways:
 - **Resize them.** `--icon-size-percent` (60 to 200%) scales every icon.
 - **Replace them.** A theme that is a **folder** (below) can hold an `icons` folder of `.svg` (or `.png`) pictures named like the program's icons (`film.svg`, `crop.svg`, `history.svg`...).
   An icon the theme has a picture for is used in place of the program's; the others stay. In an `.svg`, write `currentColor` where the colour should go and the program fills it in
-  (the icon colour, or the one the program asks for). **Export theme folder...** puts a copy of every icon in the folder to start from; delete the ones you do not change.
+  (the icon colour, or the one the program asks for). **Export folder...** puts a copy of every icon in the folder to start from; delete the ones you do not change.
 
 Most icons change as soon as a theme is applied; a few that were drawn once when a window opened (some dialogs) change the next time it opens.
 
@@ -154,7 +154,7 @@ Most icons change as soon as a theme is applied; a few that were drawn once when
 A theme can also arrange the window. These are the `Layout` settings in the table above:
 
 - `--layout-left-panels`: the panels in the column beside the picture, top to bottom. `masks, history, library` shows just those three, in that order. A panel left out is only put away: it is back the moment a theme lists it.
-- `--layout-tool-tabs`: the same for the tool rail's tabs (`active, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins`).
+- `--layout-tool-tabs`: the same for the tool rail's tabs (`active, quick, scan, negative, correction, exposure, color, detail, watermark, metadata, plugins`). (`quick` is the Favorites tab, see favorites-tab.md.)
 - `--layout-side-panels: right` puts the column of panels on the right of the picture and the modules on the left.
 - `--layout-tool-rail: right` puts the tab rail on the other side of the modules.
 - `--layout-filmstrip`: `bottom`, `top` or `hidden`.
@@ -172,8 +172,8 @@ A theme can also arrange the window. These are the `Layout` settings in the tabl
 
 ## A theme as a folder
 
-A theme can be a **folder**: a `theme.css` (the same file as above) with an `icons` folder beside it. Pack the folder as a `.zip` to share it. **Import theme folder...** takes the
-folder, **Import theme file...** takes a `.css` or a `.zip`; **Export theme folder...** writes a folder to start from. Only `theme.css` and the `.svg` / `.png` pictures of the
+A theme can be a **folder**: a `theme.css` (the same file as above) with an `icons` folder beside it. Pack the folder as a `.zip` to share it. **Import folder...** takes the
+folder, **Import file...** takes a `.css` or a `.zip`; **Export folder...** writes a folder to start from. Only `theme.css` and the `.svg` / `.png` pictures of the
 `icons` folder are copied in (nothing else in a folder or zip is read), and a zip or folder that is too large (400 files, 40 MB) is refused. A single `.css` file works exactly as before.
 
 ## The startup screen
