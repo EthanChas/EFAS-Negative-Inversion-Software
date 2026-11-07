@@ -122,6 +122,17 @@ class _CollapsibleHeader(QWidget):
         row.addWidget(self.preset_label, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch(1)
 
+        self.quick_up_button = CaptionButton("up")
+        self.quick_up_button.setToolTip("Favorites tab: move this module up")
+        self.quick_down_button = CaptionButton("down")
+        self.quick_down_button.setToolTip("Favorites tab: move this module down")
+        self.quick_button = CaptionButton("star")
+        self.quick_button.setToolTip("Add this module to the Favorites tab")
+        for button in (self.quick_up_button, self.quick_down_button, self.quick_button):
+            button.hide()
+            row.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.context_actions = None        # a function giving [(label, callback)...] for the top of the right-click menu (the Favorites tab's entries)
+
         self.instances_button = CaptionButton("instances")
         self.instances_button.setToolTip("Multiple instances: make another copy of this module, with its own settings and mask")
         self.instances_button.hide()
@@ -224,8 +235,18 @@ class _CollapsibleHeader(QWidget):
         return menu
 
     def _colour_menu(self, pos) -> None:
+        extras = self.context_actions() if self.context_actions is not None else []
+        if not extras:
+            if STYLE.colours:
+                self.build_colour_menu().exec(self.mapToGlobal(pos))
+            return
+        menu = QMenu(self)
+        for label, callback in extras:
+            menu.addAction(label).triggered.connect(lambda _c=False, f=callback: f())
         if STYLE.colours:
-            self.build_colour_menu().exec(self.mapToGlobal(pos))
+            menu.addSeparator()
+            menu.addMenu(self.build_colour_menu())
+        menu.exec(self.mapToGlobal(pos))
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -324,6 +345,34 @@ class CollapsiblePanel(BevelPanel):
 
     def is_changed(self) -> bool:
         return not self._header.changed_star.isHidden()
+
+    def enable_quick_button(self) -> CaptionButton:
+        """Show the star in the header: it puts this module on the Favorites tab, or takes it off."""
+        self._header.quick_button.show()
+        return self._header.quick_button
+
+    def set_quick_state(self, on_quick: bool, in_quick_tab: bool = False) -> None:
+        """The star is filled while the module is on the Favorites tab; while it is shown there, the two arrows that move it in the list are too."""
+        header = self._header
+        header.quick_button.set_on(on_quick)
+        header.quick_button.setToolTip("Take this module off the Favorites tab" if on_quick else "Add this module to the Favorites tab")
+        header.quick_up_button.setVisible(in_quick_tab)
+        header.quick_down_button.setVisible(in_quick_tab)
+
+    @property
+    def quick_button(self) -> CaptionButton:
+        return self._header.quick_button
+
+    @property
+    def quick_up_button(self) -> CaptionButton:
+        return self._header.quick_up_button
+
+    @property
+    def quick_down_button(self) -> CaptionButton:
+        return self._header.quick_down_button
+
+    def set_context_actions(self, provider) -> None:
+        self._header.context_actions = provider
 
     def enable_instance_button(self, tooltip: str | None = None) -> CaptionButton:
         """Show the multiple-instances button (two overlapping squares) in the header."""

@@ -56,6 +56,7 @@ DEFAULTS: dict[str, Any] = {
     "slideshow_video_fps": 30,
     "ffmpeg_path": "",
     "hotstack_folders": [],
+    "quick_modules": [],       # the keys of the modules on the Favorites tab, in the person's order (features/quicktab/logic.py)
     "folded_sections": {},     # which sections inside the modules the person closed (True) or opened (False), by "module/Title"
     "scan_backend": "",       # the scanner backend the Scan tab last used (features/scanning/registry.py); "" is the first
     "scan_device": "",        # the scanner (its id) the Scan tab last used
@@ -133,6 +134,10 @@ def _clean(data: Any) -> dict[str, Any]:
     for key in ("tether_sdk_dir", "tether_folder", "live_date_folder"):   # the folder of Canon's own SDK, where tethered pictures are saved, where Finish Session puts its day folders
         if isinstance(data.get(key), str):
             out[key] = data[key].strip()[:500]
+    if isinstance(data.get("quick_modules"), list):
+        from ..quicktab import logic as quick_logic
+
+        out["quick_modules"] = quick_logic.clean(data["quick_modules"])
     if isinstance(data.get("folded_sections"), dict):
         out["folded_sections"] = {str(k)[:120]: v for k, v in list(data["folded_sections"].items())[:400] if isinstance(v, bool)}
     if isinstance(data.get("tether_prefix"), str) and data["tether_prefix"].strip():

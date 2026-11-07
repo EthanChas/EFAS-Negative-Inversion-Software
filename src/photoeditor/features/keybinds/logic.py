@@ -46,6 +46,7 @@ ACTIONS: tuple[KeyAction, ...] = (
     KeyAction("tab_metadata", "Tool tab: Roll Card", "Tool tabs", "Ctrl+8", "menu"),
     KeyAction("tab_plugins", "Tool tab: Plugins (when it is shown)", "Tool tabs", "Ctrl+9", "menu"),
     KeyAction("tab_scan", "Tool tab: Scan", "Tool tabs", "Ctrl+0", "menu"),
+    KeyAction("tab_quick", "Tool tab: Favorites (your own modules)", "Tool tabs", "Ctrl+Shift+Q", "menu"),
     KeyAction("shortcuts_help", "Keyboard shortcuts", "Viewing", "?"),
     KeyAction("shortcuts_menu", "Keyboard shortcuts (menu key)", "Viewing", "F1", "menu"),
     KeyAction("workbench", "Workbench (the library grid)", "Views", "W"),

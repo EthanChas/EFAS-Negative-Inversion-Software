@@ -1,6 +1,6 @@
 # The Scan tab
 
-**Scan** (the second tab of the tool rail, Ctrl+0) scans film with a film scanner from inside EFAS, and opens the result in the editor. It is built from NegPy's scanning ([NegPy](https://github.com/marcinz606/NegPy), GPL-3.0-or-later): its scanner backends, the adapter for the Plustek driver, its scan settings and its prescan-then-crop flow, laid out as three EFAS modules.
+**Scan** (the third tab of the tool rail, Ctrl+0) scans film with a film scanner from inside EFAS, and opens the result in the editor. It is built from NegPy's scanning ([NegPy](https://github.com/marcinz606/NegPy), GPL-3.0-or-later): its scanner backends, the adapter for the Plustek driver, its scan settings and its prescan-then-crop flow, laid out as three EFAS modules.
 
 ## What is in it
 

@@ -1,7 +1,7 @@
 import math
 
-from PyQt6.QtCore import QPoint, QRect, QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPaintEvent, QPen, QPolygon
+from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PyQt6.QtGui import QColor, QPainter, QPaintEvent, QPen, QPolygon, QPolygonF
 from PyQt6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from ...theme.tokens import THEME
@@ -132,6 +132,7 @@ class CaptionButton(QPushButton):
         super().__init__(parent)
         self._kind = kind
         self._expanded = True
+        self._on = False       # a "star" is filled while the module is on the Favorites tab
         self.setProperty("caption", "true")
         self.setProperty("kind", kind)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -150,6 +151,10 @@ class CaptionButton(QPushButton):
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = expanded
+        self.update()
+
+    def set_on(self, on: bool) -> None:
+        self._on = on
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -192,6 +197,17 @@ class CaptionButton(QPushButton):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(cx - 4, cy - 4, 5, 5)
             painter.drawRect(cx - 1, cy - 1, 5, 5)
+        elif self._kind == "star":        # a five-pointed star, filled while the module is on the Favorites tab
+            points = [QPointF(cx + (5.2 if i % 2 == 0 else 2.2) * math.sin(i * math.pi / 5), cy - 0.4 - (5.2 if i % 2 == 0 else 2.2) * math.cos(i * math.pi / 5)) for i in range(10)]
+            painter.setBrush(QColor(THEME.text_primary) if self._on else Qt.BrushStyle.NoBrush)
+            painter.drawPolygon(QPolygonF(points))
+        elif self._kind in ("up", "down"):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(THEME.text_primary))
+            if self._kind == "up":
+                painter.drawPolygon(QPolygon([QPoint(cx - 4, cy + 2), QPoint(cx + 4, cy + 2), QPoint(cx, cy - 3)]))
+            else:
+                painter.drawPolygon(QPolygon([QPoint(cx - 4, cy - 2), QPoint(cx + 4, cy - 2), QPoint(cx, cy + 3)]))
         elif self._kind == "add":
             painter.drawLine(cx - 4, cy, cx + 4, cy)
             painter.drawLine(cx, cy - 4, cx, cy + 4)

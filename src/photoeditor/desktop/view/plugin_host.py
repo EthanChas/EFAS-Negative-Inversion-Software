@@ -6,6 +6,7 @@ from PyQt6.QtGui import QAction, QKeySequence
 from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMenu, QMessageBox, QVBoxLayout
 
 from ...features.open_image.logic import SUPPORTED_EXTS
+from ...features.quicktab import logic as quick_logic
 from ...plugins import measure
 from ...plugins.api import PluginError
 from .collapsible_panel import CollapsiblePanel
@@ -106,6 +107,7 @@ class WindowPluginHost:
         column = self._columns[tab]
         panel = CollapsiblePanel(title, start_expanded=expanded)
         panel.setToolTip(f"Added by the plugin {plugin_name}")
+        panel.quick_key = quick_logic.plugin_key(plugin_id, title)   # the Favorites tab's name for it (its star is added once the tab hears of the module)
         column.insertWidget(max(0, column.count() - 1), panel)  # in front of the tab's trailing stretch
         view = ModuleView(panel, lambda v, tab=tab: self._module_removed(tab, v))
         self._modules[tab].append(view)
@@ -113,6 +115,9 @@ class WindowPluginHost:
         return view
 
     def _module_removed(self, tab: str, view: ModuleView) -> None:
+        leaving = getattr(self._window, "_plugin_module_leaving", None)
+        if leaving is not None:
+            leaving(view.panel)     # (a list that has gathered modules - the Favorites tab, a search - sends them home first, so it does not hold on to a panel that is about to be deleted)
         if view in self._modules[tab]:
             self._modules[tab].remove(view)
             self._tab_changed(tab, len(self._modules[tab]))

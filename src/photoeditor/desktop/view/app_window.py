@@ -54,6 +54,7 @@ from .color_balance_rgb_panel import ColorBalanceRgbPanel
 from .diffuse_panel import DiffuseSharpenPanel
 from .tone_equalizer_panel import ToneEqualizerPanel
 from .module_search import ModuleSearch
+from .quick_tab import QuickTab
 from .classroom_view import ClassroomView
 from .slideshow_view import SlideshowView
 from .lab_look_panel import LabLookToolPanel
@@ -627,6 +628,7 @@ class AppWindow(QMainWindow):
         self._apply_hotstack()
         self._apply_gpu_settings()
         self._start_plugins()
+        self._quick_sync()
         self._theme_layout = ThemeLayout(
             self, panels={"library": self._library_panel, "tagging": self._tagging_panel, "history": self._history_panel, "masks": self._mask_manager, "snapshots": self._snapshots_panel,
                           "versions": self._versions_panel, "presets": self._presets_panel, "export": self._export_panel},
@@ -677,6 +679,7 @@ class AppWindow(QMainWindow):
 
     def _plugin_tab_changed(self, tab: str, count: int) -> None:
         """A tool tab gained or lost a plugin module. The Plugins tab only shows while it has one."""
+        self._quick_sync()
         if tab != "plugins":
             return
         self._tool_rail.set_tab_visible("plugins", count > 0)
@@ -1346,6 +1349,7 @@ class AppWindow(QMainWindow):
         self._tool_rail = ToolRail()
         # in the order a picture is worked on: convert the negative, frame and clean it, tone it, colour it, bring out detail, finish it
         self._tool_rail.add_tab("active", panel_icons.for_tab("active", 18, THEME.text_primary), "Enabled modules")
+        self._tool_rail.add_tab("quick", panel_icons.for_tab("quick", 18, THEME.text_primary), "Favorites")
         self._tool_rail.add_tab("scan", panel_icons.for_tab("scan", 18, THEME.text_primary), "Scan")
         self._tool_rail.add_tab("negative", panel_icons.for_tab("negative", 18, THEME.text_primary), "Convert")
         self._tool_rail.add_tab("correction", panel_icons.for_tab("correction", 18, THEME.text_primary), "Frame & Clean")
@@ -1359,7 +1363,7 @@ class AppWindow(QMainWindow):
         self._tool_rail.tab_toggled.connect(self._on_tool_tab_toggled)
         tool_row.addWidget(self._tool_rail, 0, Qt.AlignmentFlag.AlignTop)
         self._tab_actions: dict[str, QAction] = {}      # Ctrl+1 ... Ctrl+9: go to a tool tab (the keys are set in apply_keybinds)
-        for tab_id in ("active", "scan", "negative", "correction", "exposure", "color", "detail", "watermark", "metadata", "plugins"):
+        for tab_id in ("active", "quick", "scan", "negative", "correction", "exposure", "color", "detail", "watermark", "metadata", "plugins"):
             tab_action = QAction(self)
             tab_action.triggered.connect(lambda _c=False, t=tab_id: self.go_to_tool_tab(t))
             self.addAction(tab_action)
@@ -1837,8 +1841,11 @@ class AppWindow(QMainWindow):
         tool_row.addWidget(self._search_panel, 0)
         self._tab_before_search = ""
         self._active_tab_open = False
-        self._module_search_edit.textChanged.connect(lambda _t: setattr(self, "_active_tab_open", False))
+        self._quick_tab_open = False
+        self._module_search_edit.textChanged.connect(self._on_search_text_for_tabs)
         self._module_search = ModuleSearch(self._tab_columns, search_col, 0, self._module_search_edit, self._module_search_status, self._show_search_results, self)
+        self._quick_key_map: dict[int, str] = {}
+        self._quick = QuickTab(self._module_search, lambda: self._search_panel._is_open, self._quick_key_of, self)
 
         tool_row.addStretch(1)
 
@@ -5167,7 +5174,7 @@ class AppWindow(QMainWindow):
         Workbench, which has no tool tabs, and nothing for the Plugins tab while it is hidden."""
         if self.lighttable_active() or tab_id not in self._tab_actions:
             return
-        if tab_id != "active" and tab_id not in self._tool_tab_panels():
+        if tab_id not in ("active", "quick") and tab_id not in self._tool_tab_panels():
             return
         if tab_id == "plugins" and not self._tool_rail.tab_visible("plugins"):
             return
@@ -5178,6 +5185,7 @@ class AppWindow(QMainWindow):
         """The Enabled modules tab (the power button): every module that is on and doing something to this photo, gathered into one list - as darktable's active modules - whichever tab it lives in."""
         panels = self._tool_tab_panels()
         self._module_search.dismiss()
+        self._close_quick_tab()
         if not checked:
             self._active_tab_open = False
             self._tool_rail.set_tab_checked("active", False)
@@ -5189,6 +5197,52 @@ class AppWindow(QMainWindow):
         self._open_tab = ""
         self._module_search.show_modules(self._module_is_listed)
         self._tool_rail.set_tab_checked("active", True)
+
+    # ------------------------------------------------------------ the Favorites tab (quick_tab.py)
+    def _quick_key_of(self, panel):
+        """A module's key for the Favorites list: the controller's own for EFAS's modules, the one the plugin host gave a plugin's (copies of a module are made per photo and are not kept)."""
+        return self._quick_key_map.get(id(panel)) or getattr(panel, "quick_key", None)
+
+    def _quick_sync(self) -> None:
+        copies = getattr(self, "_instance_panels", {})
+        self._quick_key_map = {id(p): k for k, p in self._all_module_panels().items() if k not in copies}
+        self._quick.sync()
+
+    def _close_quick_tab(self) -> None:
+        """The Favorites list is not what is shown any more: its star arrows go, and its rail button pops up."""
+        if self._quick_tab_open:
+            self._quick_tab_open = False
+            self._tool_rail.set_tab_checked("quick", False)
+        self._quick.close_tab()
+
+    def _toggle_quick_tab(self, checked: bool) -> None:
+        """The Favorites tab (the star): the modules the person has starred, gathered into one list in their own order, whichever tab each lives in."""
+        panels = self._tool_tab_panels()
+        self._module_search.dismiss()
+        if not checked:
+            self._close_quick_tab()
+            return
+        self._active_tab_open = False
+        self._tool_rail.set_tab_checked("active", False)
+        self._quick_tab_open = True
+        for other_id, other_panel in panels.items():
+            other_panel.set_open(False)
+            self._tool_rail.set_tab_checked(other_id, False)
+        self._open_tab = ""
+        self._quick.open_tab()
+        self._tool_rail.set_tab_checked("quick", True)
+
+    def _plugin_module_leaving(self, panel) -> None:
+        """A plugin's module is about to be taken away (the plugin was switched off): if modules are gathered in a list (Favorites, Enabled, a search), they go home first."""
+        if self._module_search.active():
+            self._module_search.dismiss()
+            self._active_tab_open = False
+            self._close_quick_tab()
+
+    def _on_search_text_for_tabs(self, _text: str) -> None:
+        """Typing in the search box: the Enabled and Favorites lists are not what is shown."""
+        self._active_tab_open = False
+        self._close_quick_tab()
 
     def _wire_module_marks(self) -> None:
         """The red star beside a module whose settings are not its defaults, and the Enabled list kept the same as the stars: a module put back to its defaults leaves it at once."""
@@ -5232,9 +5286,13 @@ class AppWindow(QMainWindow):
         if tab_id == "active":
             self._toggle_active_tab(checked)
             return
+        if tab_id == "quick":
+            self._toggle_quick_tab(checked)
+            return
         if self._active_tab_open:
             self._active_tab_open = False
             self._tool_rail.set_tab_checked("active", False)
+        self._close_quick_tab()
         panels = self._tool_tab_panels()
         if tab_id not in panels:
             return
@@ -5432,6 +5490,7 @@ class AppWindow(QMainWindow):
                     self._tool_rail.set_tab_checked(tab_id, False)
                 self._open_tab = ""
                 self._tool_rail.set_tab_checked("active", self._active_tab_open)
+                self._tool_rail.set_tab_checked("quick", self._quick_tab_open)
                 self._search_panel.set_open(True)
             return
         if self._search_panel._is_open:

@@ -171,7 +171,7 @@ _SCRIPT = textwrap.dedent(r"""
 
     # --- the tab is there, second in the rail, and opens
     order = list(win._tool_rail._buttons)
-    assert order[:3] == ["active", "scan", "negative"], order
+    assert order[:4] == ["active", "quick", "scan", "negative"], order
     win.go_to_tool_tab("scan"); pump(1.0)
     assert win._scan_panel._is_open and "scan" in win._tool_tab_panels()
     sc = win._scan
