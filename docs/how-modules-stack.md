@@ -14,7 +14,7 @@ Every module works on the output of the one before it, in a fixed order. Nothing
 8. **Tone Curve.** The RGB curve first, then the red, green and blue curves, each on the output of the one before.
 9. **Lab Look tone** (Fade, Glow, warm / magenta balance by tone). The tone curve and this come after steps 3 to 6 and are one lookup table.
 10. **Colour in OKLCH**: Vibrance and the Color Mixer, then the Lab Look's scanner colour response, then **Color Toning** last.
-11. **Tone Equalizer**, then **Color Balance RGB** (both darktable's, on the whole picture, after Retouch), then **Sharpening**, **Grain Sharpening** and **Diffuse or Sharpen**, then crop, **Edge Color** (on the cropped picture), **Vignette**, **Watermark**, the **Border mask** (Edge Bleed) and **Border** (Finishing).
+11. **Tone Equalizer**, then **Color Balance RGB** (both darktable's, on the whole picture, after Retouch), then **Sharpening**, **Grain Sharpening**, **Contrast Equalizer** (darktable's) and **Diffuse or Sharpen**, then crop, **Edge Color** (on the cropped picture), **Vignette**, **Watermark**, the **Border mask** (Edge Bleed) and **Border** (Finishing).
 
 When none of the steps in 7 is in use, steps 4 to 6, 8 and 9 are merged into one lookup table per channel; the order is the same.
 
@@ -33,6 +33,15 @@ They do, and that is intended, because a photographer reaches the same result mo
 | More colour | **Saturation** (Color), **Vibrance**, the **Color Mixer**, Lab Look **scanner colour** | Saturation is every colour equally; Vibrance favours the muted ones; the Mixer works on one colour range; the scanner response is a fixed look. |
 
 None of these replaces another: using two of them moves the picture by both. If a picture looks wrong, the quickest check is the **power light** beside each module's name (click it to see the picture without that module while its settings are kept), and the **History** panel, which lists each change.
+
+## The warning icon
+
+Most overlapping controls are meant to add up, so EFAS does not warn about them. A few pairs are different: two modules doing the same job, where the second repeats or doubles the first. When one of those is on for the open photo, a small amber **warning triangle** appears at the top right of the window, just left of the view buttons (it is only there in the Editor, and goes away when the clash is put right). **Hover it** (or click it) to see which modules clash and why. It never stops you or changes anything.
+
+What it looks for now (`src/photoeditor/features/modconflicts/logic.py`; each rule is one small function, so more can be added):
+
+- **More than one dust finder on.** Any two of **Auto Dust Removal**, **AI Dust Detection**, **Dust Guard** and **Film Dust**. Each finds and repairs dust its own way, so a mark is repaired more than once; see [the dust page](dust-modules.md): "use one at a time". **Infrared Dust** is not counted, because it only repairs what the scanner's infrared channel says and works alongside the others.
+- **A minilab scanner's colour twice.** **Lab Look > Scanner colour** (Frontier, Noritsu, Pakon or Crystal Archive) with a Scanner colour above None, while the **Noritsu look** conversion, or the print stock **Digital (Frontier)** or **Digital (Pakon)**, is already that scanner's look (or **Crystal Archive** paper with the print stock Fujicolor Crystal Archive). Set the Scanner colour to None, or pick another conversion or stock.
 
 ## Keeping track of what you have changed
 

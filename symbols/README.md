@@ -26,3 +26,16 @@ The PNGs in this folder are enlarged 8x for viewing; `native/` holds them at the
 | `loading_film.png` | `desktop/view/loading_overlay.py` | Loading screen: film running from one roll to another | 440x200 |
 
 `canisters/` holds the film-canister images used by the Watermark tab (Fomapan 200, Ilford Delta 400, Kodak Gold 200, each in plastic, aluminium and scuffed finishes).
+
+## PNG icons the program loads (not drawn)
+Rule (Coding Standard, "EFAS icons"): every icon is a PNG in this folder, loaded with `panel_icons.file_icon`. Each has a dark glyph (`bar-x.png`, light themes) and a light one (`bar-x-light.png`, dark themes), 48x48 on a 24-unit grid. Made by `tools/make_bar_icons.py`; the program only reads the files. The packaged build copies this folder (`datas` in both `.spec` files).
+
+| File | Where | What it is |
+|---|---|---|
+| `bar-reset.png` | the bar under the picture | Reset zoom: four corners round a square (fit the picture to the window) |
+| `bar-peaking.png` | the same | Peaking: a mountain with a marked sharp spot |
+| `bar-zones.png` | the same | Zones: a strip of black, middle grey and light |
+| `bar-hq.png` | the same | HQ: the letters in a frame |
+| `bar-split.png` | the same | Before & After: a framed picture with a divider, the Before half shaded |
+
+The older icons in `src/photoeditor/assets/icon` (Lucide `.svg` files, recoloured by the theme) and the ones drawn in `icons.py` / `bevel_widgets.py` are not converted yet: the rule applies to every icon, so they are open items.

@@ -23,13 +23,20 @@ _HINTS = {
 }
 
 
+def _icon(name: str, size: int = 16) -> QIcon:
+    """The icon `name`: the PNG file in the symbols folder when there is one (Coding Standard, "EFAS icons": the brush and the gradient are PNGs), otherwise the older recoloured SVG."""
+    if (panel_icons._symbols_dir() / f"{name}.png").is_file():
+        return panel_icons.file_icon(name, size)
+    return QIcon(panel_icons.pixmap(name, size, THEME.text_primary))
+
+
 def shape_icon(kind: str, size: int = 16) -> QIcon:
-    return QIcon(panel_icons.pixmap(SHAPE_ICONS.get(kind), size, THEME.text_primary))
+    return _icon(SHAPE_ICONS.get(kind), size)
 
 
 def tool_button(icon_name: str, tip: str, checkable: bool = False) -> QToolButton:
     b = QToolButton()
-    b.setIcon(QIcon(panel_icons.pixmap(icon_name, 16, THEME.text_primary)))
+    b.setIcon(_icon(icon_name, 16))
     b.setIconSize(QSize(16, 16))
     b.setToolTip(tip)
     b.setCheckable(checkable)

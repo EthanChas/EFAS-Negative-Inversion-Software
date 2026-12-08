@@ -218,7 +218,7 @@ def test_the_themes_page_applies_only_when_asked(app):
     dialog = SettingsDialog(None, None)
     names = [dialog._categories.item(i).text() for i in range(dialog._categories.count())]
     assert "Themes" in names and names.index("Themes") == 1
-    assert set(dialog._theme_cards) == {t.id for t in themes.BUILTIN} and dialog._theme_cards["classic"].isChecked()
+    assert set(dialog._theme_cards) == {t.id for t in themes.BUILTIN} | {t.id for t in themes.bundled_specs()} and dialog._theme_cards["classic"].isChecked()
     assert not dialog._apply_theme_btn.isEnabled() and "in use" in dialog._apply_note.text()
     assert not any(b.isEnabled() for b in dialog._accent_buttons), "the Default theme has its own accent"
 

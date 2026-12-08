@@ -38,7 +38,7 @@ _WINDOW = textwrap.dedent(r'''
             w = cols[tab].itemAt(i).widget()
             out.append("#" + w.title_label.text() if isinstance(w, TabHeader) else "-" + w.label.text() if isinstance(w, GroupHeader) else getattr(w, "_title", None))
         return [x for x in out if x]
-    assert shape("detail") == ["#DETAIL", "-NOISE", "Chroma Denoise", "-SHARPNESS", "Local Contrast", "Sharpening", "Grain Sharpening", "Diffuse or Sharpen"], shape("detail")
+    assert shape("detail") == ["#DETAIL", "-NOISE", "Chroma Denoise", "-SHARPNESS", "Local Contrast", "Sharpening", "Grain Sharpening", "Contrast Equalizer", "Diffuse or Sharpen"], shape("detail")
     assert shape("exposure")[:3] == ["#TONE", "-LIGHT", "Exposure"] and "-CURVES AND RESPONSE" in shape("exposure")
     assert shape("correction")[:4] == ["#FRAME & CLEAN", "-FRAME", "Crop & Rotate", "-CLEAN"]
     before = {t: shape(t) for t in names}

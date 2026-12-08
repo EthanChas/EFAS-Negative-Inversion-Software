@@ -138,6 +138,14 @@ EFAS keeps a small log of what it reports, including errors that would otherwise
 
 **Colour-code modules**: every module gets its own header gradient. The colours are assigned, not random: a module has the same gradient every time and on every computer (the editor's modules have a fixed order spread round the colour wheel; a module added later gets a colour from a checksum of its name). Right-click a module's header to pick one of twelve named colours for it, go back to its automatic colour, or turn its colour off. It is off by default.
 
+## Copy and paste settings (Ctrl+C, Ctrl+V)
+Copy and paste carry the whole edit, as darktable's do: tone and colour, the conversion (method and print settings), the crop, rotation and flip, and which modules are switched off or added (`controller.PASTE_FIELDS`). They leave out what belongs to one picture: heal and clone strokes, excluded dust spots, error marks and the metadata. A crop that would reach outside the open photo is skipped. In the Workbench the photos pasted onto keep their own metering rectangle and scan encoding. **Paste Settings to Whole Folder** carries only the look (`LOOK_FIELDS`), as a preset does. Until 2026-12-04 copy and paste carried only the look, so a crop or a conversion never came over (`tests/test_paste_whole_edit.py`).
+
+## The tool tabs (Settings > General)
+**Show the Scan tab** (on by default): turn it off if you do not scan with a film scanner. The Scan tab is taken off the strip of tab icons and its key (Ctrl+0) does nothing; if it was open it closes. Nothing is lost: your scanner settings are kept for when you turn it back on. In the layouts that stack every tab in one column the Scan section goes too.
+
+**Widen the tabs to show their names when the mouse is over them** (on by default): the strip of tab icons widens while the mouse is over it, to show each tab's name. Turn it off to keep it as icons only; each tab's name is then its tooltip. Both are applied as soon as the Settings window is accepted (code: `ToolRail.set_expand_on_hover`, `AppWindow._apply_tab_settings`; test: `tests/test_tab_settings.py`).
+
 ## Undo for whole-roll actions
 
 Crop Roll, Reset Crops, Paste to Folder / Paste to Selected and Even Out Roll each leave a record of what they changed, and the **Undo** button beside Reset Crops (above the filmstrip) undoes the last one in this folder, naming it ("Undo Crop Roll"). It puts back only what the action changed, and only on photos that still hold what the action wrote: a photo you have edited since is left alone and listed. Other edits you made to a photo afterwards (say exposure) are kept when its crop is undone. The photo open in the editor is undone with Ctrl+Z, as before, except for a film-base change from Even Out Roll, which Undo reverts on every photo. The last five actions per folder are kept, and they survive closing the program.

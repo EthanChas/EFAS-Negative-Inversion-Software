@@ -1,7 +1,7 @@
 import math
 
 from PyQt6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPaintEvent, QPen, QPolygon, QPolygonF
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPaintEvent, QPen, QPolygon, QPolygonF
 from PyQt6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from ...theme.tokens import THEME
@@ -193,6 +193,19 @@ class CaptionButton(QPushButton):
                     QPoint(cx - 2, cy - 4), QPoint(cx - 2, cy + 4), QPoint(cx + 3, cy),
                 ])
             painter.drawPolygon(triangle)
+        elif self._kind.startswith("png:"):     # an icon from a PNG file in the symbols folder (never drawn); a checked one has a soft highlight behind it
+            from . import panel_icons
+
+            if self.isCheckable() and self.isChecked():
+                painter.setPen(Qt.PenStyle.NoPen)
+                accent = QColor(THEME.accent_primary)
+                accent.setAlpha(90)
+                painter.setBrush(accent)
+                painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 3, 3)
+            side = 16
+            icon = panel_icons.file_icon(self._kind[4:], side)
+            icon.paint(painter, QRect(cx - side // 2, cy - side // 2, side, side), Qt.AlignmentFlag.AlignCenter,
+                       QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled)
         elif self._kind == "instances":     # two overlapping squares: a copy
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(cx - 4, cy - 4, 5, 5)

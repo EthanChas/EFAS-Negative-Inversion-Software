@@ -39,6 +39,7 @@ THEMES_DIR = "themes"                              # (new) the theme files the u
 LOG_DIR = "logs"                                  # logs
 RESTORE_PENDING_DIR = "restore-pending"           # restore_pending
 THUMBNAIL_DIR = "thumbnail-cache"                 # (the system's cache folder)
+MAP_TILES_DIR = "map-tiles"                       # (new) the map pictures the Maps view has loaded, one folder per map: z/x/y.png (features/maps/sources.py)
 IMPORT_RECORD_FILE = "imported-from-older-folders.json"   # consolidated.json
 LEGACY_MERGED_FILE = "merged-older-databases.json"        # legacy_merged.json
 MIGRATION_RECORD_FILE = "moved-from-old-version.json"

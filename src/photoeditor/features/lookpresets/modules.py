@@ -14,6 +14,7 @@ from ..edgebleed import logic as edge_bleed
 from ..edgecolor import logic as edge_color
 from ..grainsharp import logic as grainsharp
 from ..colorbalancergb import logic as color_balance
+from ..contrasteq import logic as contrast_eq
 from ..diffuse import logic as diffuse
 from ..toneequalizer import logic as tone_eq
 from ..halation import logic as halation
@@ -110,6 +111,15 @@ def _color_balance_fields() -> tuple[FieldSpec, ...]:
     return tuple(out)
 
 
+def _contrast_eq_fields() -> tuple[FieldSpec, ...]:
+    out = [FieldSpec("ce_mix", "Mix", "float", 1.0, *contrast_eq.RANGES["ce_mix"], 0.01)]
+    for ch in contrast_eq.CHANNELS:
+        for k in range(contrast_eq.BANDS):
+            out.append(FieldSpec(contrast_eq.key_x(ch, k), f"{contrast_eq.LABELS[ch]}: point {k + 1} position", "float", contrast_eq.DEFAULTS[contrast_eq.key_x(ch, k)], 0.0, 1.0, 0.01))
+            out.append(FieldSpec(contrast_eq.key_y(ch, k), f"{contrast_eq.LABELS[ch]}: point {k + 1} value", "float", contrast_eq.DEFAULTS[contrast_eq.key_y(ch, k)], 0.0, 1.0, 0.01))
+    return tuple(out)
+
+
 MODULES: tuple[ModuleSpec, ...] = (
     ModuleSpec("negative", "Negative", (
         FieldSpec("negative_inverted", "Invert the negative", "bool", True),
@@ -162,6 +172,7 @@ MODULES: tuple[ModuleSpec, ...] = (
     ModuleSpec("diffuse", "Diffuse or sharpen", _diffuse_fields()),
     ModuleSpec("toneequalizer", "Tone equalizer", _tone_eq_fields()),
     ModuleSpec("colorbalancergb", "Color balance RGB", _color_balance_fields()),
+    ModuleSpec("contrasteq", "Contrast equalizer", _contrast_eq_fields()),
     ModuleSpec("edgebleed", "Edge bleed", (
         FieldSpec("edge_holder", "Fill holder and sprockets", "float", 0.0, 0.0, 1.0),
         FieldSpec("edge_bleed", "Bleed repair strength", "float", 0.0, 0.0, 1.0),
@@ -227,6 +238,7 @@ PANEL_MODULES: dict[str, tuple[str, tuple[str, ...]]] = {
     "diffuse": ("Diffuse or Sharpen", ("diffuse",)),
     "toneequalizer": ("Tone Equalizer", ("toneequalizer",)),
     "colorbalancergb": ("Color Balance RGB", ("colorbalancergb",)),
+    "contrasteq": ("Contrast Equalizer", ("contrasteq",)),
     "tonecurve": ("Tone Curve", ("tonecurve",)),
     "shadows_highlights": ("Shadows & Highlights", ("shadows_highlights",)),
     "color": ("Color", ("whitebalance", "color")),

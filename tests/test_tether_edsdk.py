@@ -52,6 +52,7 @@ class FakeEdsdk:
         self._streams, self._evf, self._items = {}, {}, {}
         self._evf_calls = 0
         self._frame_shade = 100
+        self.frame_picture = None      # a picture (BGR array) to send as the live picture instead of a flat one
 
     def _handle(self):
         self._next += 1
@@ -98,6 +99,14 @@ class FakeEdsdk:
             ctypes.memmove(data, b"RF100mm F2.8 L MACRO IS USM\0", 28)
         elif prop == api.PROP_EVF_COORDINATE_SYSTEM and prop in self.props:
             data._obj.width, data._obj.height = self.props[prop]
+        elif isinstance(self.props.get(prop), tuple):      # a point, a size or a rectangle
+            obj, v = data._obj, self.props[prop]
+            if len(v) == 4:
+                obj.x, obj.y, obj.width, obj.height = v
+            elif hasattr(obj, "width"):
+                obj.width, obj.height = v
+            else:
+                obj.x, obj.y = v
         elif prop in self.props:
             put(data, self.props[prop])
         else:
@@ -149,7 +158,7 @@ class FakeEdsdk:
         self._evf_calls += 1
         if self._evf_calls <= self.not_ready:
             return 0x0000A102
-        data = _jpeg(self._frame_shade + self._evf_calls % 50)
+        data = _jpeg(self._frame_shade + self._evf_calls % 50) if self.frame_picture is None else cv2.imencode(".jpg", self.frame_picture, [cv2.IMWRITE_JPEG_QUALITY, 98])[1].tobytes()
         self._streams[self._evf[val(evf)]] = (ctypes.create_string_buffer(data), len(data))
         return 0
 
@@ -568,5 +577,122 @@ def test_the_zoom_frame_can_be_moved_to_another_part_of_the_picture(quick):
         assert fake.props[api.PROP_EVF_ZOOM_POSITION] == (0, 2400), "held inside the picture"
         camera.set_zoom(10, (0.95, 0.5))
         assert fake.props[api.PROP_EVF_ZOOM_POSITION] == (4500, 1350)
+    finally:
+        camera.close()
+
+
+# ---------------------------------------------------------------- 10x: many bodies take Evf_Zoom = 10 and go on sending the 5x picture
+def _ramp_picture(n=200):
+    """Red rises left to right and green top to bottom, so where a crop came from can be read back from its corners."""
+    x = np.tile(np.arange(n, dtype=np.uint8), (n, 1))
+    y = x.T.copy()
+    return np.dstack([np.zeros_like(x), y, x])      # BGR
+
+
+def _latest_picture(camera, after_seq, seconds=3.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        seq, jpeg = camera.live_frame()
+        if seq > after_seq and jpeg is not None:
+            return cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        time.sleep(0.01)
+    raise AssertionError("no new live picture")
+
+
+def _corners(picture):
+    """(left red, right red, top green, bottom green) of a ramp picture."""
+    return float(picture[:, :4, 2].mean()), float(picture[:, -4:, 2].mean()), float(picture[:4, :, 1].mean()), float(picture[-4:, :, 1].mean())
+
+
+def test_a_body_that_sends_its_5x_picture_for_10x_has_the_ten_times_part_cut_out_and_enlarged(quick):
+    fake = FakeEdsdk()
+    fake.frame_picture = _ramp_picture()
+    fake.props[api.PROP_EVF_ZOOM] = 1
+    fake.props[api.PROP_EVF_COORDINATE_SYSTEM] = (1000, 1000)
+    fake.props[api.PROP_EVF_ZOOM_RECT] = (450, 450, 100, 100)      # what the camera says it shows: a tenth of the picture, in the middle
+    fake.props[api.PROP_EVF_IMAGE_POSITION] = (400, 400)          # ... in the picture it sends, which is a fifth wide (200) and starts a little before it
+    camera = opened(fake)
+    try:
+        note = camera.set_zoom(10)
+        assert fake.props[api.PROP_EVF_ZOOM] == 10 and "5x picture" in note and "enlarges" in note
+        seq, _ = camera.live_frame()
+        left, right, top, bottom = _corners(_latest_picture(camera, seq))
+        assert abs(left - 50) < 8 and abs(right - 150) < 8 and abs(top - 50) < 8 and abs(bottom - 150) < 8, ("the middle half of the picture, enlarged", left, right, top, bottom)
+        camera.set_zoom(5)
+        seq, _ = camera.live_frame()
+        left, right, _t, _b = _corners(_latest_picture(camera, seq))
+        assert left < 8 and right > 190, "at 5x the picture is as the camera sent it"
+    finally:
+        camera.close()
+
+
+def test_a_body_that_really_does_10x_is_left_alone(quick):
+    fake = FakeEdsdk()
+    fake.frame_picture = _ramp_picture()
+    fake.props[api.PROP_EVF_ZOOM] = 1
+    fake.props[api.PROP_EVF_COORDINATE_SYSTEM] = (1000, 1000)
+    fake.props[api.PROP_EVF_ZOOM_RECT] = (450, 450, 100, 100)
+    fake.props[api.PROP_EVF_IMAGE_POSITION] = (450, 450)          # the picture it sends starts where its zoom frame does
+    camera = opened(fake)
+    try:
+        assert camera.set_zoom(10) == ""
+        seq, _ = camera.live_frame()
+        left, right, top, bottom = _corners(_latest_picture(camera, seq))
+        assert left < 8 and right > 190 and top < 8 and bottom > 190, "nothing cut out of a picture that is already the 10x one"
+    finally:
+        camera.close()
+
+
+def test_a_body_that_refuses_10x_is_held_at_5x_and_the_middle_of_that_is_enlarged(quick):
+    fake = FakeEdsdk()
+    fake.frame_picture = _ramp_picture()
+    fake.props[api.PROP_EVF_ZOOM] = 1
+    original = fake.EdsSetPropertyData
+    fake.EdsSetPropertyData = lambda ref, prop, param, size, data: 0x0000A005 if (prop == api.PROP_EVF_ZOOM and data._obj.value == 10) else original(ref, prop, param, size, data)
+    camera = opened(fake)
+    try:
+        note = camera.set_zoom(10)
+        assert fake.props[api.PROP_EVF_ZOOM] == 5 and "enlarges" in note
+        seq, _ = camera.live_frame()
+        left, right, top, bottom = _corners(_latest_picture(camera, seq))
+        assert abs(left - 50) < 8 and abs(right - 150) < 8, "the middle half of the 5x picture (no numbers from the camera: its frame is taken to be centred)"
+    finally:
+        camera.close()
+
+
+def test_the_ten_times_part_follows_the_frame_when_it_is_moved_to_a_corner(quick):
+    fake = FakeEdsdk()
+    fake.frame_picture = _ramp_picture()
+    fake.props[api.PROP_EVF_ZOOM] = 1
+    fake.props[api.PROP_EVF_COORDINATE_SYSTEM] = (1000, 1000)
+    camera = opened(fake)      # (a body that does not say where its picture lies: the geometry of the move is all there is)
+    try:
+        camera.set_zoom(10)
+        camera.set_zoom(10, (0.0, 0.0))
+        assert fake.props[api.PROP_EVF_ZOOM_POSITION] == (0, 0), "the 10x frame is at the corner"
+        seq, _ = camera.live_frame()
+        left, right, top, bottom = _corners(_latest_picture(camera, seq))
+        assert left < 8 and abs(right - 100) < 8 and top < 8 and abs(bottom - 100) < 8, "the top-left half of the 5x picture the camera sends there"
+    finally:
+        camera.close()
+
+
+def test_a_frame_is_kept_inside_the_picture_by_the_size_the_camera_gives_it_and_a_move_that_did_not_happen_is_said(quick):
+    fake = FakeEdsdk()
+    fake.props[api.PROP_EVF_ZOOM] = 1
+    fake.props[api.PROP_EVF_COORDINATE_SYSTEM] = (5000, 3000)
+    fake.props[api.PROP_EVF_ZOOM_RECT] = (0, 0, 1100, 700)         # a fifth of 5000 is 1000, but this body's frame is wider
+    camera = opened(fake)
+    try:
+        camera.set_zoom(5, (1.0, 1.0))
+        assert fake.props[api.PROP_EVF_ZOOM_POSITION] == (3900, 2300), "held inside by the camera's own frame size"
+        original = fake.EdsSetPropertyData
+        def ignore_position(ref, prop, param, size, data):      # takes the write, keeps the frame where it was
+            if prop == api.PROP_EVF_ZOOM_POSITION:
+                return 0
+            return original(ref, prop, param, size, data)
+        fake.EdsSetPropertyData = ignore_position
+        note = camera.set_zoom(5, (0.0, 0.0))
+        assert "did not make it" in note or "zoom frame is at" in note, note
     finally:
         camera.close()

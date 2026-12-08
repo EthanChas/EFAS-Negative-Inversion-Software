@@ -172,6 +172,36 @@ CREATE TABLE IF NOT EXISTS photo_active_version (
 )
 """
 
+# The Maps view (features/maps/store.py). A photo's place; a row with no latitude is a place taken off on purpose (a camera's own GPS in the file is never used).
+_GEOTAGS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS geotags (
+    path TEXT PRIMARY KEY,
+    lat REAL,
+    lon REAL,
+    ele REAL
+)
+"""
+# Named areas on the map: shape 0 ellipse, 1 rectangle, 2 polygon (its outlines, as JSON, in `polygon`); delta1/delta2 are half the width (degrees of longitude) and half the height (degrees of latitude).
+_LOCATIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS map_locations (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    shape INTEGER NOT NULL,
+    lon REAL NOT NULL,
+    lat REAL NOT NULL,
+    delta1 REAL NOT NULL,
+    delta2 REAL NOT NULL,
+    ratio REAL NOT NULL DEFAULT 1,
+    polygon TEXT NOT NULL DEFAULT ''
+)
+"""
+# A photo's time as corrected in the Geotagging module (an offset or a new date and time); the file's own time is untouched.
+_PHOTO_TIMES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS photo_times (
+    path TEXT PRIMARY KEY,
+    taken TEXT NOT NULL
+)
+"""
+
 _COLLECTIONS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS smart_collections (
     name TEXT PRIMARY KEY COLLATE NOCASE,
@@ -394,6 +424,67 @@ _MIGRATIONS = (
     ("cbr_grey_fulcrum", "REAL", "0.1845"),
     ("cbr_contrast", "REAL", "0.0"),
     ("cbr_formula", "REAL", "1.0"),
+    ("ce_mix", "REAL", "1.0"),
+    ("ce_x_L_0", "REAL", "0.0"),
+    ("ce_x_L_1", "REAL", "0.2"),
+    ("ce_x_L_2", "REAL", "0.4"),
+    ("ce_x_L_3", "REAL", "0.6"),
+    ("ce_x_L_4", "REAL", "0.8"),
+    ("ce_x_L_5", "REAL", "1.0"),
+    ("ce_x_c_0", "REAL", "0.0"),
+    ("ce_x_c_1", "REAL", "0.2"),
+    ("ce_x_c_2", "REAL", "0.4"),
+    ("ce_x_c_3", "REAL", "0.6"),
+    ("ce_x_c_4", "REAL", "0.8"),
+    ("ce_x_c_5", "REAL", "1.0"),
+    ("ce_x_s_0", "REAL", "0.0"),
+    ("ce_x_s_1", "REAL", "0.2"),
+    ("ce_x_s_2", "REAL", "0.4"),
+    ("ce_x_s_3", "REAL", "0.6"),
+    ("ce_x_s_4", "REAL", "0.8"),
+    ("ce_x_s_5", "REAL", "1.0"),
+    ("ce_x_Lt_0", "REAL", "0.0"),
+    ("ce_x_Lt_1", "REAL", "0.2"),
+    ("ce_x_Lt_2", "REAL", "0.4"),
+    ("ce_x_Lt_3", "REAL", "0.6"),
+    ("ce_x_Lt_4", "REAL", "0.8"),
+    ("ce_x_Lt_5", "REAL", "1.0"),
+    ("ce_x_ct_0", "REAL", "0.0"),
+    ("ce_x_ct_1", "REAL", "0.2"),
+    ("ce_x_ct_2", "REAL", "0.4"),
+    ("ce_x_ct_3", "REAL", "0.6"),
+    ("ce_x_ct_4", "REAL", "0.8"),
+    ("ce_x_ct_5", "REAL", "1.0"),
+    ("ce_y_L_0", "REAL", "0.5"),
+    ("ce_y_L_1", "REAL", "0.5"),
+    ("ce_y_L_2", "REAL", "0.5"),
+    ("ce_y_L_3", "REAL", "0.5"),
+    ("ce_y_L_4", "REAL", "0.5"),
+    ("ce_y_L_5", "REAL", "0.5"),
+    ("ce_y_c_0", "REAL", "0.5"),
+    ("ce_y_c_1", "REAL", "0.5"),
+    ("ce_y_c_2", "REAL", "0.5"),
+    ("ce_y_c_3", "REAL", "0.5"),
+    ("ce_y_c_4", "REAL", "0.5"),
+    ("ce_y_c_5", "REAL", "0.5"),
+    ("ce_y_s_0", "REAL", "0.5"),
+    ("ce_y_s_1", "REAL", "0.5"),
+    ("ce_y_s_2", "REAL", "0.5"),
+    ("ce_y_s_3", "REAL", "0.5"),
+    ("ce_y_s_4", "REAL", "0.5"),
+    ("ce_y_s_5", "REAL", "0.5"),
+    ("ce_y_Lt_0", "REAL", "0.0"),
+    ("ce_y_Lt_1", "REAL", "0.0"),
+    ("ce_y_Lt_2", "REAL", "0.0"),
+    ("ce_y_Lt_3", "REAL", "0.0"),
+    ("ce_y_Lt_4", "REAL", "0.0"),
+    ("ce_y_Lt_5", "REAL", "0.0"),
+    ("ce_y_ct_0", "REAL", "0.0"),
+    ("ce_y_ct_1", "REAL", "0.0"),
+    ("ce_y_ct_2", "REAL", "0.0"),
+    ("ce_y_ct_3", "REAL", "0.0"),
+    ("ce_y_ct_4", "REAL", "0.0"),
+    ("ce_y_ct_5", "REAL", "0.0"),
     ("vignette", "REAL", "0.0"),
     ("vignette_size", "REAL", "0.5"),
     ("border", "REAL", "0.0"),
@@ -598,6 +689,67 @@ _FIELDS = (
     ("cbr_grey_fulcrum", "plain"),
     ("cbr_contrast", "plain"),
     ("cbr_formula", "plain"),
+    ("ce_mix", "plain"),
+    ("ce_x_L_0", "plain"),
+    ("ce_x_L_1", "plain"),
+    ("ce_x_L_2", "plain"),
+    ("ce_x_L_3", "plain"),
+    ("ce_x_L_4", "plain"),
+    ("ce_x_L_5", "plain"),
+    ("ce_x_c_0", "plain"),
+    ("ce_x_c_1", "plain"),
+    ("ce_x_c_2", "plain"),
+    ("ce_x_c_3", "plain"),
+    ("ce_x_c_4", "plain"),
+    ("ce_x_c_5", "plain"),
+    ("ce_x_s_0", "plain"),
+    ("ce_x_s_1", "plain"),
+    ("ce_x_s_2", "plain"),
+    ("ce_x_s_3", "plain"),
+    ("ce_x_s_4", "plain"),
+    ("ce_x_s_5", "plain"),
+    ("ce_x_Lt_0", "plain"),
+    ("ce_x_Lt_1", "plain"),
+    ("ce_x_Lt_2", "plain"),
+    ("ce_x_Lt_3", "plain"),
+    ("ce_x_Lt_4", "plain"),
+    ("ce_x_Lt_5", "plain"),
+    ("ce_x_ct_0", "plain"),
+    ("ce_x_ct_1", "plain"),
+    ("ce_x_ct_2", "plain"),
+    ("ce_x_ct_3", "plain"),
+    ("ce_x_ct_4", "plain"),
+    ("ce_x_ct_5", "plain"),
+    ("ce_y_L_0", "plain"),
+    ("ce_y_L_1", "plain"),
+    ("ce_y_L_2", "plain"),
+    ("ce_y_L_3", "plain"),
+    ("ce_y_L_4", "plain"),
+    ("ce_y_L_5", "plain"),
+    ("ce_y_c_0", "plain"),
+    ("ce_y_c_1", "plain"),
+    ("ce_y_c_2", "plain"),
+    ("ce_y_c_3", "plain"),
+    ("ce_y_c_4", "plain"),
+    ("ce_y_c_5", "plain"),
+    ("ce_y_s_0", "plain"),
+    ("ce_y_s_1", "plain"),
+    ("ce_y_s_2", "plain"),
+    ("ce_y_s_3", "plain"),
+    ("ce_y_s_4", "plain"),
+    ("ce_y_s_5", "plain"),
+    ("ce_y_Lt_0", "plain"),
+    ("ce_y_Lt_1", "plain"),
+    ("ce_y_Lt_2", "plain"),
+    ("ce_y_Lt_3", "plain"),
+    ("ce_y_Lt_4", "plain"),
+    ("ce_y_Lt_5", "plain"),
+    ("ce_y_ct_0", "plain"),
+    ("ce_y_ct_1", "plain"),
+    ("ce_y_ct_2", "plain"),
+    ("ce_y_ct_3", "plain"),
+    ("ce_y_ct_4", "plain"),
+    ("ce_y_ct_5", "plain"),
     ("vignette", "plain"),
     ("vignette_size", "plain"),
     ("border", "plain"),
@@ -646,6 +798,9 @@ def connect(db_path: str) -> sqlite3.Connection:
     conn.execute(_COLLECTIONS_SCHEMA)
     conn.execute(_VERSIONS_SCHEMA)
     conn.execute(_ACTIVE_VERSION_SCHEMA)
+    conn.execute(_GEOTAGS_SCHEMA)
+    conn.execute(_LOCATIONS_SCHEMA)
+    conn.execute(_PHOTO_TIMES_SCHEMA)
     _migrate(conn)
     conn.commit()
     return conn

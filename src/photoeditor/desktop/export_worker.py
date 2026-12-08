@@ -12,8 +12,10 @@ import numpy as np
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from ..features.aidust import logic as aidust
+from ..features.contrasteq import logic as ce_logic
 from ..features.export.logic import ExportOptions, deep_requested, read_exif_bytes, resolve_output_path, save_image, target_size, unique_path
 from ..features.flatfield.logic import apply_flatfield, gain_token
+from ..features.maps import store as map_store
 from ..features.metadata import store as metadata_store
 from ..features.metadata.export import embed_into_file
 from ..features.metadata.models import MetadataConfig
@@ -234,6 +236,7 @@ def default_edit_state(negative_inverted: bool) -> dict:
         "cbr_grey_fulcrum": 0.1845,
         "cbr_contrast": 0.0,
         "cbr_formula": 1.0,
+        **ce_logic.DEFAULTS,
         "vignette": 0.0,
         "vignette_size": 0.5,
         "border": 0.0,
@@ -485,7 +488,7 @@ def load_metadata(path: str, conn, folder_cache: dict | None = None, state: dict
     frame = metadata_store.from_dict(saved.get("metadata") if saved else None)
     roll = load_roll(path, conn)
     if roll.is_blank():
-        return frame
+        return map_store.with_saved_place(conn, path, frame)
     folder = os.path.dirname(path)
     images = (folder_cache if folder_cache is not None else {}).get(folder)
     if images is None:
@@ -494,7 +497,7 @@ def load_metadata(path: str, conn, folder_cache: dict | None = None, state: dict
             folder_cache[folder] = images
     norm = os.path.normcase(os.path.abspath(path))
     index = next((i + 1 for i, p in enumerate(images) if os.path.normcase(os.path.abspath(p)) == norm), None)
-    return compose(frame, roll, index, len(images))
+    return map_store.with_saved_place(conn, path, compose(frame, roll, index, len(images)))
 
 
 def _key(path: str) -> str:

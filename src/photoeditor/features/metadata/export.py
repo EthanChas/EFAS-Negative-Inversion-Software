@@ -6,6 +6,7 @@ from .models import MetadataConfig
 from .resolution import Resolution
 from .source_exif import read_exif_from_file
 from .writer import embed_metadata
+from ..safefile import replace_file, safe_unlink
 
 
 def is_blank(config: MetadataConfig) -> bool:
@@ -28,8 +29,8 @@ def embed_into_file(dest_path: str, config: MetadataConfig, source_path: str, co
     try:
         with open(tmp, "wb") as f:
             f.write(out)
-        os.replace(tmp, dest_path)
+        replace_file(tmp, dest_path)
     finally:
         if os.path.exists(tmp):
-            os.remove(tmp)
+            safe_unlink(tmp)
     return True

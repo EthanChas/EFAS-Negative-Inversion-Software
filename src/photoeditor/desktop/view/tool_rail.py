@@ -1,6 +1,6 @@
 from PyQt6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPixmap
-from PyQt6.QtWidgets import QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QBoxLayout, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from ...theme.tokens import THEME
 from . import panel_icons
@@ -37,6 +37,7 @@ class ToolRail(QWidget):
         self._frames: dict[str, QWidget] = {}
         self._wanted: dict[str, bool] = {}       # the window's own say on whether a tab shows (the Plugins tab only while a plugin has put something in it)
         self._listed: set[str] | None = None     # the tabs a theme lists (None: all of them)
+        self._expand_on_hover = True             # Settings > General: widen to show the names while the mouse is over the rail (off: icons only, a tooltip names each tab)
 
         self._max_animation = QPropertyAnimation(self, b"maximumWidth", self)
         self._max_animation.setDuration(_HOVER_DURATION_MS)
@@ -107,8 +108,23 @@ class ToolRail(QWidget):
         if button is not None:
             button.setChecked(checked)
 
+    def set_expand_on_hover(self, on: bool) -> None:
+        """Whether the rail widens, while the mouse is over it, to show each tab's name. When it does not, each tab's name is its tooltip instead."""
+        self._expand_on_hover = bool(on)
+        for button in self._buttons.values():
+            button.setToolTip("" if on else button.text().replace("&&", "&"))
+        if not on:
+            for button in self._buttons.values():
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            self._animate_to(_COLLAPSED_WIDTH)
+
+    def expands_on_hover(self) -> bool:
+        return self._expand_on_hover
+
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
+        if not self._expand_on_hover:
+            return
         for button in self._buttons.values():
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self._animate_to(_EXPANDED_WIDTH)
@@ -203,6 +219,9 @@ class SlideOutPanel(QWidget):
         layout = parent.layout()
         if layout is None:
             return parent.width() - self.x()
+        if isinstance(layout, QBoxLayout) and layout.direction() in (QBoxLayout.Direction.TopToBottom, QBoxLayout.Direction.BottomToTop):      # stacked: the whole width
+            margins = layout.contentsMargins()
+            return parent.width() - margins.left() - margins.right()
         after = sum(1 for i in range(layout.indexOf(self) + 1, layout.count()) if not (layout.itemAt(i).widget() is not None and layout.itemAt(i).widget().isHidden()))
         return parent.width() - self.x() - after * max(layout.spacing(), 0) - layout.contentsMargins().right()
 

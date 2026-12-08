@@ -1,11 +1,13 @@
-# portra_400.toml
+# kodak_portra_400.toml: the matrix of NegPy's kodak_ektacolor_pro_400.toml (NegPy 0.68.0; Kodak renamed Portra to Ektacolor Pro). The id and name stay Portra so photos edited with it keep it.
 name = "Kodak Portra 400 (approx)"
 type = "specsheet-based"
 
 # 3x3 row-major density unmixing matrix (out R/G/B × in R/G/B)
-# Derived analytically from Kodak E-4050 Spectral Dye-Density Curves
+# Estimated: datasheet E-4050 plots only a midscale neutral, so its curve above D-min is fitted
+# with the Vision3 dye curves (scripts/fit_crosstalk_estimates.py), sampled at 650/550/450 nm per
+# the crosstalk-from-datasheet skill.
 matrix = [
-  [ 1.000, -0.030,  0.000],
-  [-0.129,  1.000, -0.040],
-  [-0.050, -0.158,  1.000]
+  [ 1.0000, -0.0738, -0.0004 ],
+  [-0.0894,  1.0000, -0.0709 ],
+  [-0.1174,  0.0165,  1.0000 ],
 ]

@@ -51,7 +51,12 @@ def to_uint8(pixels: np.ndarray) -> np.ndarray:
     """An 8-bit copy of a picture (a uint8 one is returned as it is): 16-bit levels are rounded to the nearest of 256."""
     if pixels.dtype == np.uint8:
         return pixels
-    return ((pixels.astype(np.uint32) + 128) // 257).astype(np.uint8)
+    try:
+        import cv2
+
+        return cv2.convertScaleAbs(np.ascontiguousarray(pixels), alpha=255.0 / 65535.0)     # threaded, no 32-bit copy; the same levels as the sum below (no value falls on a half)
+    except Exception:
+        return ((pixels.astype(np.uint32) + 128) // 257).astype(np.uint8)
 
 
 def is_identity(lut: np.ndarray) -> bool:

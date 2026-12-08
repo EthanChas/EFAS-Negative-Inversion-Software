@@ -1,0 +1,139 @@
+/* NegPy: a theme for EFAS in the manner of NegPy's interface (it comes with EFAS; the first-run window offers it to people who come from NegPy).
+   Flat, dark neutral slate with one warm, muted red accent, small even corners, a single quiet grey for every icon, section titles on a slightly lighter band with a thin accent rail when
+   open, an amber dot (not a star) on what you have changed, and gentle slides when modules and sections open and shut. The colours follow NegPy's own palette (its dark theme:
+   #323232 surfaces, #E4E4E4 text, the red-brown #724241 to #865050 for the chosen and the primary). Everything below is optional: delete a line to use the Modern theme's value. */
+
+:root {
+  --name: "NegPy";
+  --description: "Flat dark slate with a muted red accent, grey icons, tidy section bands and soft slides; after NegPy's own look.";
+  --base: modern;
+
+  /* surfaces: the window a step darker than the panels, fields darker still, buttons a step lighter (NegPy: #323232 / #2F2F2F / #373737 / #3B3B3B) */
+  --bg-app: #2b2b2b;
+  --bg-panel: #323232;
+  --bg-input: #2b2b2b;
+  --bg-button: #3a3a3a;
+  --bg-hover: #4a4a4a;
+  --bg-pressed: #504242;
+  --bg-selected: #4a4040;
+  --border-color: #4c4c4c;
+  --bevel-light: #595959;
+  --track: #4c4c4c;
+
+  /* text (NegPy: #E4E4E4, #BCBCBC, #A4A4A4, #7A7A7A) */
+  --text-primary: #e4e4e4;
+  --text-secondary: #bcbcbc;
+  --text-hint: #a4a4a4;
+  --text-muted: #7a7a7a;
+
+  /* the accent: NegPy's chosen and primary red-brown, a little lifted so a slider's fill reads on the dark */
+  --accent: #a15d5b;
+  --accent-hover: #b97270;
+  --on-accent: #ffffff;
+
+  /* status colours (NegPy: amber for a warning, a soft red for errors) */
+  --status-success: #7fb07a;
+  --status-warning: #c79a3a;
+  --status-critical: #ff6868;
+
+  /* type: Inter, as NegPy; Segoe UI where it is not installed */
+  --font-family: "Inter";
+  --font-family-fallback: "Segoe UI";
+  --font-size-small: 9;
+  --font-size-base: 10;
+  --font-size-header: 10;
+  --font-size-title: 12;
+
+  /* small, even corners (NegPy: 3, 4 and 6 px) and hairline borders */
+  --radius-sm: 3;
+  --radius-md: 5;
+  --border-width: 1;
+  --title-bar-height: 32;
+  --slider-steps: 1000;
+  --space-sm: 4;
+  --space-md: 8;
+  --space-lg: 12;
+  --space-xl: 18;
+
+  /* section titles: a lighter band, a hairline outline, and a thin red rail down the side of an open section */
+  --fold-head-bg: #3b3b3b;
+  --fold-head-border: #484848;
+  --fold-head-hover-border: #606060;
+  --fold-rail: #865050;
+  --fold-rail-alpha: 200;
+  --fold-rail-width: 2px;
+  --fold-body-tint: #ffffff;
+  --fold-body-tint-alpha: 6;
+  --fold-head-height: 30px;
+  --fold-head-radius: 5px;
+  --fold-slide-ms: 220ms;
+  --fold-head-style: boxed;
+
+  /* modules: an amber dot beside what you changed (NegPy marks an edited control with a dot, and keeps red for errors); slow enough to see, quick enough to stay out of the way */
+  --changed-star: #c79a3a;
+  --changed-mark: dot;
+  --module-slide-ms: 240ms;
+
+  /* dropdowns: a dark frame with the field set into it, the arrows as quiet buttons that take the accent when you point at them */
+  --dropdown-frame-bg: #2b2b2b;
+  --dropdown-frame-border: #444444;
+  --dropdown-frame-radius: 6px;
+  --dropdown-field-edge: #3a3a3a;
+  --dropdown-field-radius: 4px;
+  --dropdown-arrow-bg: #3a3a3a;
+  --dropdown-arrow-hover-border: #865050;
+
+  /* icons: one quiet grey for all of them, as NegPy's */
+  --icon-color-mode: all;
+  --icon-color: #bcbcbc;
+  --icon-size-percent: 100%;
+
+  /* the window: the arrangement the program starts with, in the order the work goes (the tabs top to bottom: the scan, then the frame, tone, colour, detail, the finish, the roll card) */
+  --layout-left-panels: library,history,masks,snapshots,versions,presets,tagging,export;
+  --layout-tool-tabs: active,quick,scan,negative,correction,exposure,color,detail,watermark,metadata,plugins;
+  --layout-side-panels: left;
+  --layout-tool-rail: left;
+  --layout-filmstrip: bottom;
+
+  /* the startup screen, in the same colours */
+  --splash-bg: #323232;
+  --splash-border: #865050;
+  --splash-text: #e4e4e4;
+  --splash-dim: #a4a4a4;
+  --splash-ray: #865050;
+}
+
+/* ---- sliders: a slim groove filled in the accent up to a plain round handle that lightens when you point at it (NegPy's slider, with its fill) */
+QSlider:horizontal { min-height: 22px; }
+QSlider::groove:horizontal { height: 4px; background: var(--track); border-radius: 2px; }
+QSlider::sub-page:horizontal { background: var(--accent-primary); border-radius: 2px; }
+QSlider::add-page:horizontal { background: var(--track); border-radius: 2px; }
+QSlider::handle:horizontal { background: var(--text-secondary); border: none; width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; }
+QSlider::handle:horizontal:hover { background: var(--text-primary); width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; }
+QSlider::handle:horizontal:pressed { background: #ffffff; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; }
+
+/* ---- scroll bars: thin, rounded, no arrows, brighter when pointed at */
+QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: var(--border-color); min-height: 28px; border-radius: 5px; margin: 1px 2px; }
+QScrollBar::handle:horizontal { background: var(--border-color); min-width: 28px; border-radius: 5px; margin: 2px 1px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: var(--bevel-light); }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; background: none; border: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+
+/* ---- buttons: flat, a hairline edge, the accent edge under the pointer, the chosen state tinted red-brown as NegPy's checked toggles */
+QPushButton { border-radius: var(--radius-md); padding: 5px 12px; }
+QPushButton:hover { border: 1px solid #865050; }
+QPushButton:checked { background: #504242; border: 1px solid #714a4a; color: #ffffff; }
+QPushButton:checked:hover { background: #5b4544; border: 1px solid #865050; }
+
+/* ---- tips and menus: a lighter plate, soft corners */
+QToolTip { background-color: #3b3b3b; color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; padding: 4px 6px; }
+QMenu { background: #323232; border: 1px solid #4c4c4c; border-radius: 6px; padding: 4px; }
+QMenu::item { padding: 5px 22px 5px 12px; border-radius: 4px; }
+QMenu::item:selected { background: #504242; color: #ffffff; }
+QMenu::separator { height: 1px; background: #444444; margin: 4px 8px; }
+
+/* ---- progress bars: a hairline outline and the accent fill */
+QProgressBar { border: 1px solid #4c4c4c; background: #2b2b2b; border-radius: 4px; text-align: center; color: var(--text-primary); }
+QProgressBar::chunk { background: #865050; border-radius: 3px; }

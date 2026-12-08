@@ -26,6 +26,12 @@ def _open():
     best = min(adapters, key=lambda a: _rank(a.info))
     info = {"name": str(best.info.get("device", "")), "backend": str(best.info.get("backend_type", "")), "driver": str(best.info.get("description", "")),
             "kind": str(best.info.get("adapter_type", ""))}
+    try:        # whole-picture buffers of a big scan are more than the default 128 MiB a binding: ask for what the card has, up to 1 GiB (a card that refuses gets the defaults)
+        wanted = 1 << 30
+        limits = {"max-storage-buffer-binding-size": min(wanted, int(best.limits["max-storage-buffer-binding-size"])), "max-buffer-size": min(wanted, int(best.limits["max-buffer-size"]))}
+        return best.request_device_sync(label="EFAS", required_limits=limits), info
+    except Exception as exc:
+        _log.info("GPU: the larger buffer limits were not given (%s)", exc)
     return best.request_device_sync(label="EFAS"), info
 
 

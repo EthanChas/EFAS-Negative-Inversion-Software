@@ -406,6 +406,10 @@ class SettingsDialog(QDialog):
         self._hq_always.setChecked(self._initial["hq_always"])
         self._hq_always.setToolTip("Turns the HQ button on for every photo you open, so you do not have to press it each time")
         col.addWidget(self._hq_always)
+        self._hq_prewarm = QCheckBox("Get HQ ready in the background after a photo opens")
+        self._hq_prewarm.setChecked(self._initial["hq_prewarm"])
+        self._hq_prewarm.setToolTip("A couple of seconds after a photo opens (and you stop editing) the full-size picture is rendered once in the background, so pressing HQ is quick. It uses some CPU and memory while it runs; off: HQ does that work when you press it")
+        col.addWidget(self._hq_prewarm)
         col.addWidget(_hint("HQ works at the photo's full resolution instead of the fast preview. It makes opening a photo slower (a lot slower for big scans on a "
                             "computer without a fast graphics chip), so it is off by default. You can still switch HQ off for a photo with the HQ button."))
         self._collapse_on_tab_change = QCheckBox("Close a tab's modules when I switch to another tab")
@@ -425,6 +429,16 @@ class SettingsDialog(QDialog):
         col.addWidget(self._film_reference_online)
         col.addWidget(_hint("Off until you allow it the first time you open Extra > Film Colour Reference. It goes online only while that window is open; nothing about you "
                             "or your photos is sent."))
+        self._scan_tab = QCheckBox("Show the Scan tab")
+        self._scan_tab.setChecked(self._initial["scan_tab"])
+        self._scan_tab.setToolTip("The Scan tab on the left of the modules, for scanning film with a film scanner")
+        col.addWidget(self._scan_tab)
+        col.addWidget(_hint("On by default. Turn it off if you do not scan with a film scanner: the tab, and its Ctrl+0 key, are put away. Your scanner settings are kept for when you turn it back on."))
+        self._tabs_expand_on_hover = QCheckBox("Widen the tabs to show their names when the mouse is over them")
+        self._tabs_expand_on_hover.setChecked(self._initial["tabs_expand_on_hover"])
+        self._tabs_expand_on_hover.setToolTip("Off: the tabs stay as small icons; rest the mouse on one to see its name in a tooltip")
+        col.addWidget(self._tabs_expand_on_hover)
+        col.addWidget(_hint("On by default: the strip of tab icons widens while the mouse is over it, to show each tab's name. Turn it off to keep it as icons only (a tooltip still names the tab)."))
         self._hover_modules = QCheckBox("Open modules when the mouse is over them, close them when it leaves")
         self._hover_modules.setChecked(self._initial["hover_modules"])
         self._hover_modules.setToolTip("Hover a module's header to open it; move away and it closes. Click a header to keep it open (click again to close it).")
@@ -924,7 +938,7 @@ class SettingsDialog(QDialog):
         return {
             "raw_demosaic": self._demosaic.currentData(), "raw_auto_bright": self._auto_bright.isChecked(), "raw_linear": self._raw_linear.isChecked(), "auto_advance": self._auto_advance.isChecked(),
             "check_updates": self._check_updates.isChecked(), "scan_quality": self._scan_quality.isChecked(), "startup_screen": self._startup_screen.isChecked(), "startup_sound": self._startup_sound.isChecked(),
-            "hover_modules": self._hover_modules.isChecked(), "workbench_library": self._workbench_library.isChecked(), "hq_always": self._hq_always.isChecked(), "collapse_on_tab_change": self._collapse_on_tab_change.isChecked(), "film_reference_online": self._film_reference_online.isChecked(), "hover_preview": self._hover_preview.isChecked(), "module_colours": self._module_colours.isChecked(),
+            "hover_modules": self._hover_modules.isChecked(), "scan_tab": self._scan_tab.isChecked(), "tabs_expand_on_hover": self._tabs_expand_on_hover.isChecked(), "workbench_library": self._workbench_library.isChecked(), "hq_always": self._hq_always.isChecked(), "hq_prewarm": self._hq_prewarm.isChecked(), "collapse_on_tab_change": self._collapse_on_tab_change.isChecked(), "film_reference_online": self._film_reference_online.isChecked(), "hover_preview": self._hover_preview.isChecked(), "module_colours": self._module_colours.isChecked(),
             "gpu_enabled": self._gpu_enabled.isChecked(), "gpu_limit": self._gpu_limit.value(),
             "backup_auto": self._backup_auto.isChecked(), "backup_keep": self._backup_keep.value(), "backup_dir": self._backup_dir,
             "keybinds": binds.overrides_from(self._keys), **self._theme_values(),

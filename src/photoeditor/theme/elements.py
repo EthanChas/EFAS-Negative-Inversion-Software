@@ -72,6 +72,9 @@ _add("fold_head_style", "choice", _G, "boxed: a band with an outline; flat: just
 _G = "Modules"
 _colour("changed_star", _G, "the mark beside a module with something changed", "#e5484d")
 _add("changed_mark", "choice", _G, "what that mark is: star, dot or bar", "star", choices=("star", "dot", "bar"))
+_colour("module_header_bg", _G, "the band behind a module's name (the modern look)", lambda t: t.bg_app)
+_add("module_arrow_side", "choice", _G, "which end of a module's title bar the open and close arrow is at", "left", choices=("left", "right"))
+_add("module_icons", "choice", _G, "whether a module's title bar shows its picture", "on", choices=("on", "off"))
 _number("module_slide_ms", _G, "how long a module takes to open or shut (0 for none)", 180, 0, 1000, "ms")
 
 # ---------------------------------------------------------------- dropdowns
@@ -101,6 +104,8 @@ _add("layout_tool_tabs", "list", _G, "the tabs of the tool rail, top to bottom; 
 _add("layout_side_panels", "choice", _G, "which side of the picture the column of panels is on; the modules go on the other (left or right)", "left", choices=("left", "right"))
 _add("layout_tool_rail", "choice", _G, "which side of the modules their tab rail is on (left or right)", "left", choices=("left", "right"))
 _add("layout_filmstrip", "choice", _G, "where the filmstrip of the folder's photos is (bottom, top or hidden)", "bottom", choices=("bottom", "top", "hidden"))
+_add("layout_modules", "choice", _G, "tabs: the modules are in tabs chosen on the rail; stacked: no rail, every tab's modules listed one under another in a single column (as in Lightroom)", "tabs", choices=("tabs", "stacked"))
+_add("layout_view_names", "choice", _G, "what the buttons at the top right are called: efas (Workbench, Editor) or lightroom (Library, Develop, Map, Slideshow)", "efas", choices=("efas", "lightroom"))
 _number("layout_left_width", _G, "the width of the column of panels when a theme is put in force (0 leaves it as you set it)", 0, 0, 800, "px")
 _number("layout_sidebar_width", _G, "the width of the modules when a theme is put in force (0 leaves it as you set it)", 0, 0, 800, "px")
 

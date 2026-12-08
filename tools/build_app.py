@@ -30,6 +30,8 @@ def command() -> list[str]:
             cmd += ["--collect-all", package]
     if importlib.util.find_spec("py_mini_racer") is not None:   # the embedded V8 that runs the film dust engine (its library and ICU data); without it Film Dust offers to install it
         cmd += ["--collect-all", "py_mini_racer"]
+    if importlib.util.find_spec("tzdata") is not None:   # the time zone list the Maps view's Geotagging uses (Windows has none of its own: zoneinfo reads this package)
+        cmd += ["--collect-data", "tzdata"]
     for module in EXCLUDE:
         cmd += ["--exclude-module", module]
     return cmd + ["run_app.py"]

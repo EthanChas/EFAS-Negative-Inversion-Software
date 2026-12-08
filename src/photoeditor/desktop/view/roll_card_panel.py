@@ -31,7 +31,7 @@ from ...features.metadata import suggest
 from ...features.metadata.capture import parse_capture_date, place_summary
 from ...features.metadata.models import FORMAT_OPTIONS, MetadataConfig, format_label
 from ...features.metadata.payload import build_metadata_payload
-from ...features.metadata.roll import CANISTER_KEYS, KNOWN_FILMS, RollCard, frame_date, summary
+from ...features.metadata.roll import CANISTER_KEYS, RollCard, frame_date, summary
 from ...features.watermark.logic import ASSET_DIR
 from ...theme.tokens import THEME
 from .collapsible_panel import CollapsiblePanel

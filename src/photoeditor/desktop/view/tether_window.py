@@ -394,6 +394,7 @@ class TetherWindow(QDialog):
     """The tether window. `factory(kind, sdk_folder)` makes the camera backend (a test gives a stand-in)."""
 
     _auto_say = pyqtSignal(str)         # progress from auto exposure, which runs off the window's thread
+    _focus_say = pyqtSignal(str)        # progress from the drive back to the sharpest point, likewise
     captured = pyqtSignal(list)         # the paths a shot saved
     open_requested = pyqtSignal(str)    # a picture to open in the editor
 
@@ -429,6 +430,7 @@ class TetherWindow(QDialog):
         self._building = True
         self._build(start_folder)
         self._auto_say.connect(lambda text: self.exposure_note.setText(text))
+        self._focus_say.connect(lambda text: self.focus_note.setText(text))
         self._building = False
         self._flat_init()
         self._set_state("off")
@@ -505,7 +507,7 @@ class TetherWindow(QDialog):
                             ("Ctrl+Left", lambda: self._camera_step(-1, 0)), ("Ctrl+Right", lambda: self._camera_step(1, 0)), ("Ctrl+Up", lambda: self._camera_step(0, -1)), ("Ctrl+Down", lambda: self._camera_step(0, 1)),
                             ("Left", lambda: self.focus("near", "fine")), ("Right", lambda: self.focus("far", "fine")),
                             ("Shift+Left", lambda: self.focus("near", "medium")), ("Shift+Right", lambda: self.focus("far", "medium")),
-                            ("Alt+Left", lambda: self.focus("near", "coarse")), ("Alt+Right", lambda: self.focus("far", "coarse"))):
+                            ("Alt+Left", lambda: self.focus("near", "coarse")), ("Alt+Right", lambda: self.focus("far", "coarse")), ("G", self.go_to_sharpest)):
             QShortcut(QKeySequence(key), self, activated=action)
 
     def _button(self, text: str, tip: str, slot) -> QPushButton:
@@ -688,9 +690,16 @@ class TetherWindow(QDialog):
             self._live_buttons.append(b)
             row.addWidget(b)
         lay.addLayout(row)
+        self.sharpest_button = self._button("Drive Motor to Sharpest Recorded Point (G)",
+                                            "Drives the lens back to the sharpest point the readings have found since Reset Best (a new zoom, exposure or measured square starts them over): first the steps that undo the "
+                                            "move, then a fine search round that place to land on the top of the peak. Go past the sharp spot and back first, so there is a peak to return to",
+                                            self.go_to_sharpest)
+        self.sharpest_button.setStyleSheet("font-weight: bold;")
+        self._live_buttons.append(self.sharpest_button)
+        lay.addWidget(self.sharpest_button)
         self.corner_label = _hint("")
         lay.addWidget(self.corner_label)
-        lay.addWidget(_hint("Left and Right drive the lens (fine; Shift for medium, Alt for coarse). Go past the sharpest spot and back: the meter peaks there. Click the picture to measure sharpness where you click."))
+        lay.addWidget(_hint("Left and Right drive the lens (fine; Shift for medium, Alt for coarse). Go past the sharpest spot and back: the meter peaks there, and the lens can be driven back to that point by itself (G). Click the picture to measure sharpness where you click."))
         return box
 
     def _capture_box(self, start_folder: str) -> QGroupBox:
@@ -1207,6 +1216,24 @@ class TetherWindow(QDialog):
         self._focus_job = job
         job.start()
 
+    def go_to_sharpest(self) -> None:
+        """Drive the lens back to the sharpest point recorded (the steps back, then a fine search to the top of the peak: features/tether/focusreturn.py)."""
+        if self._state != "live" or self.session is None or (self._focus_job is not None and self._focus_job.isRunning()):
+            return
+        session = self.session
+        self.focus_note.setText("Going back to the sharpest point...")
+        job = JobWorker(lambda: session.go_to_sharpest(say=lambda text: self._focus_say.emit(text)))
+        job.done.connect(self._sharpest_reached)
+        job.failed.connect(self._focus_failed)
+        self._focus_job = job
+        job.start()
+
+    def _sharpest_reached(self, result) -> None:
+        self.focus_note.setText(result.message)
+        if not result.ok:
+            self.status.setStyleSheet(f"color: {THEME.status_critical};")
+            self.status.setText(result.message)
+
     def camera_zoom(self, level: int) -> None:
         """Camera zoom Fit / 5x / 10x: the camera zooms its own live picture (the picture gets real detail)."""
         if self._state != "live" or self.session is None:
@@ -1218,6 +1245,7 @@ class TetherWindow(QDialog):
         self.image.map.set_frame(level, self._camera_zoom_center)
         self.image.map.setVisible(level > 1)
         self._apply_view()
+        self.camera_zoom_note.setText("")
         self._send_camera_zoom(level, None)      # (the camera's own position for it: the middle, unless it says otherwise)
 
     def _camera_pan(self, fx: float, fy: float) -> None:
@@ -1250,24 +1278,33 @@ class TetherWindow(QDialog):
         if self._zoom_sending or self.session is None:
             return
         self._zoom_sending, self._zoom_sent = True, self._camera_zoom_center
-        job = self._send_camera_zoom(self._camera_zoom_level, self._zoom_sent, pan=True)
-        job.finished.connect(self._camera_pan_sent)
+        self._send_camera_zoom(self._camera_zoom_level, self._zoom_sent, pan=True, then=self._camera_pan_sent)
 
     def _camera_pan_sent(self) -> None:
         self._zoom_sending = False
         if self._camera_zoom_level > 1 and self._camera_zoom_center != self._zoom_sent:
             self._send_camera_pan()
 
-    def _send_camera_zoom(self, level: int, center, pan: bool = False) -> JobWorker:
+    def _send_camera_zoom(self, level: int, center, pan: bool = False, then=None) -> JobWorker:
+        """`then` is joined to the job before it starts: joined after, a job that ends at once (the camera refusing outright) has already said so and the slot never hears of it, and the window
+        is left waiting for an answer that has come."""
         session = self.session
         job = JobWorker(lambda: session.set_zoom(level) if center is None else session.set_zoom(level, center))
         job.failed.connect(self._focus_failed)
+        job.done.connect(self._camera_zoom_done)
+        if then is not None:
+            job.finished.connect(then)
         if not pan:      # a zoom the camera refuses is not on; a move it refuses leaves the zoom as it is, and says so
             job.failed.connect(lambda _m: self._camera_zoom_refused())
         self._alive.add(job)
         job.finished.connect(lambda j=job: self._alive.discard(j))
         job.start()
         return job
+
+    def _camera_zoom_done(self, note) -> None:
+        """What the camera did, when it is worth saying (it cannot do 10x itself, or took a move and did not make it)."""
+        if isinstance(note, str) and self._camera_zoom_level > 1:
+            self.camera_zoom_note.setText(note)
 
     def _camera_zoom_refused(self) -> None:
         self._camera_zoom_level, self._camera_zoom_center = 1, (0.5, 0.5)

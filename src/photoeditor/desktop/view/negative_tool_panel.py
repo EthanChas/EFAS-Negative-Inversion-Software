@@ -1,11 +1,14 @@
 import dataclasses
 
+import numpy as np
+
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from ...features.densitometry.quality import COLOURS as QUALITY_COLOURS
 from ...features.negative import lightsource, printengine
+from ...features.negative import negadoctor as negadoctor_logic
 from ...features.negative import noritsu as noritsu_logic
 from ...features.presettree import logic as preset_tree
 from ...features.negative.logic import FILM_TYPE_LABELS, FILM_TYPES, ProcessMode
@@ -54,6 +57,7 @@ class NegativeToolPanel(CollapsiblePanel):
     region_cleared = pyqtSignal()
     metering_reset_requested = pyqtSignal()
     noritsu_suggest_requested = pyqtSignal(str)
+    negadoctor_values_requested = pyqtSignal(bool)      # the darktable method: show the values the picture gives (True: and take them into hand)
     pick_better_requested = pyqtSignal()
     advanced_toggled = pyqtSignal(bool)
     auto_base_requested = pyqtSignal()
@@ -212,6 +216,7 @@ class NegativeToolPanel(CollapsiblePanel):
         self._conversion.addItem("Original (stretch)", "standard")
         self._conversion.addItem("NegPy 0.56 (old)", "negpy056")
         self._conversion.addItem("Noritsu look (noritsu-tool)", "noritsu")
+        self._conversion.addItem("darktable negadoctor", "darktable")
         self._conversion.setToolTip(
             "NegPy Conversion treats the film, the scene and the paper separately: it takes out the dyes' crosstalk, puts back part of the film's toe and shoulder, balances the "
             "channels, and prints through a paper curve with a toe and a shoulder, so highlights roll off instead of clipping. Original is the earlier conversion: it "
@@ -220,7 +225,9 @@ class NegativeToolPanel(CollapsiblePanel):
             "stretching each channel to its own bounds, Cast Removal fits red and blue to green through the picture's greys, and Auto Density and Auto Grade read the whole picture. "
             "Draw the metering region on the picture alone when the scan includes the film's rebate, and for NegPy's colours tick Settings > Image decoding > Invert negatives before the camera's colour matrix, so a RAW file is opened in the camera's own primaries. "
             "Noritsu look is a port of noritsu-tool: the scan is inverted in density space as a Noritsu LS-600 minilab does it (Dmin from the film's rebate, Dmax from a percentile of the film, an automatic white balance) "
-            "and rendered with a Noritsu-flavoured tone curve, from a per-stock profile fitted to real LS-600 prints if you pick one.")
+            "and rendered with a Noritsu-flavoured tone curve, from a per-stock profile fitted to real LS-600 prints if you pick one. "
+            "darktable negadoctor is darktable's module for scans of negatives, ported from its source: per colour channel it turns the scan into density against the film base, corrects it in log space "
+            "(white balances, offset), prints it on paper (exposure, black, grade) and rolls the highlights off (gloss). Its settings are read off the picture, or set by hand.")
         self._last_engine = "print"
         self._conversion.currentIndexChanged.connect(self._on_conversion_changed)
         conv_row.addWidget(self._conversion, 1)
@@ -356,7 +363,9 @@ class NegativeToolPanel(CollapsiblePanel):
             row.setToolTip(f"Contrast of the {name} layer on its own, around the picture's middle. Fixes colour crossover: when shadows lean one colour and highlights lean "
                            "the opposite one, harden or soften one layer until both go neutral. The middle tones do not move.")
             body.addWidget(row)
-        self._build_noritsu(body)      # (after the grade rows: its title only shows with the Noritsu look, and what stands under a hidden title belongs to the group above)
+        self._build_noritsu(body)
+        self._build_darktable(body)      # (after the Noritsu look, and likewise: its title only shows with its own method)
+        # (the Noritsu look's: after the grade rows: its title only shows with the Noritsu look, and what stands under a hidden title belongs to the group above)
         meter_title = QLabel("METERING")
         meter_title.setProperty("role", "subtitle")
         body.addWidget(meter_title)
@@ -422,7 +431,7 @@ class NegativeToolPanel(CollapsiblePanel):
         body.addWidget(self._white)
         body.addWidget(self._black)
         self._metering = Metering()
-        for row in (self._margin, self._range, self._cast, self._white, self._black, *self._print_rows.values(), *self._trim_rows, *self._nor_rows.values()):
+        for row in (self._margin, self._range, self._cast, self._white, self._black, *self._print_rows.values(), *self._trim_rows, *self._nor_rows.values(), *self._dt_rows.values()):
             row.value_changed.connect(self._on_metering_slider)
         self._pending_metering: Metering | None = None
         self._meter_preview_timer = QTimer(self)
@@ -645,7 +654,7 @@ class NegativeToolPanel(CollapsiblePanel):
         """Show a Metering in the controls without emitting anything."""
         self._metering = metering
         widgets = (self._margin, self._range, self._cast, self._white, self._black, self._conversion, self._film, self._encoding, self._film_profile, *self._print_rows.values(), *self._trim_rows,
-                   *self._nor_rows.values(), self._nor_stock, self._nor_lab, self._nor_real_curve, self._nor_variant, self._nor_border, self._nor_auto_wb, self._nor_roll_range, self._stock, self._hold_black, self._meter_frame, self._bw_filter)
+                   *self._nor_rows.values(), self._dt_film, self._dt_auto, *self._dt_rows.values(), self._nor_stock, self._nor_lab, self._nor_real_curve, self._nor_variant, self._nor_border, self._nor_auto_wb, self._nor_roll_range, self._stock, self._hold_black, self._meter_frame, self._bw_filter)
         for w in widgets:
             w.blockSignals(True)
         self._fill_film_profiles()
@@ -678,6 +687,7 @@ class NegativeToolPanel(CollapsiblePanel):
         self._nor_border.setChecked(metering.nor_border)
         self._nor_roll_range.setChecked(metering.nor_roll_range)
         self._nor_auto_wb.setChecked(metering.nor_auto_wb)
+        self._dt_show(metering)
         self._sync_engine_controls(metering.engine)
         self._margin.set_value(metering.buffer)
         self._range.set_value(metering.range_clip)
@@ -696,6 +706,9 @@ class NegativeToolPanel(CollapsiblePanel):
         modern, old, noritsu = engine == "print", engine == "negpy056", engine == "noritsu"
         for w in self._nor_widgets:
             w.setVisible(noritsu)
+        for w in self._dt_widgets:
+            w.setVisible(engine == "darktable")
+        self._dt_sync()
         self._margin.setVisible(not noritsu)       # (noritsu-tool reads the whole film; only a drawn region narrows it)
         self._real_curve_rows_enabled()
         for w in (self._film_label, self._film, *self._trim_rows, self._print_rows["crosstalk"], self._print_rows["film_curve"], self._stock_label, self._stock, self._hold_black, self._meter_frame,
@@ -705,7 +718,7 @@ class NegativeToolPanel(CollapsiblePanel):
         for w in (self._curve_label, self._film_profile):
             w.setVisible(with_curve)
         for w in (self._encoding_label, self._encoding):     # (a film curve, or a B&W print through a filter, needs the scan turned back into density correctly, so its encoding matters to Original and the Noritsu look too)
-            w.setVisible(modern or old or (with_curve and bool(self._film_profile.currentData() or self._bw_filter.currentData() or (self._nor_stock.currentData() or "").startswith(noritsu_logic.FILM_PREFIX))))
+            w.setVisible(modern or old or engine == "darktable" or (with_curve and bool(self._film_profile.currentData() or self._bw_filter.currentData() or (self._nor_stock.currentData() or "").startswith(noritsu_logic.FILM_PREFIX))))
         for w in (self._print_rows["grade"], self._print_rows["density"], self._print_rows["paper_toe"], self._print_rows["paper_shoulder"]):
             w.setVisible(modern or old)
         for w in (self._range, self._wb_title, self._channel_label, self._white, self._black, self._channel, *self._droppers.values()):
@@ -754,7 +767,7 @@ class NegativeToolPanel(CollapsiblePanel):
         engine = self._conversion.currentData() or "standard"
         self._sync_engine_controls(engine)
         out = dataclasses.replace(m, film=self._film.currentData() or "generic", transfer=self._encoding.currentData() or "auto", buffer=self._margin.value(), range_clip=self._range.value(), cast_removal=self._cast.value(), engine=engine,
-                                   grade_trim=tuple(row.value() for row in self._trim_rows), **{key: row.value() for key, row in self._print_rows.items()}, **{key: row.value() for key, row in self._nor_rows.items()},
+                                   grade_trim=tuple(row.value() for row in self._trim_rows), **{key: row.value() for key, row in self._print_rows.items()}, **{key: row.value() for key, row in self._nor_rows.items()}, **self._dt_collect(),
                                    nor_stock=self._nor_stock.currentData() or "", nor_lab=self._nor_lab.isChecked(), nor_real_curve=self._nor_real_curve.isChecked(), nor_variant=self._nor_variant.currentData() or "00000005", nor_border=self._nor_border.isChecked(), nor_roll_range=self._nor_roll_range.isChecked(),
                                    nor_auto_wb=self._nor_auto_wb.isChecked(), film_profile=self._film_profile.currentData() or "", hold_black=self._hold_black.isChecked(),
                                    print_stock=self._stock.currentData() or "", bw_filter=self._bw_filter.currentData() or "", meter_frame=self._meter_frame.isChecked())
@@ -780,6 +793,211 @@ class NegativeToolPanel(CollapsiblePanel):
             self._nor_variant.blockSignals(False)
         self._lock_nor_variants()
         return dataclasses.replace(m, **changes)
+
+    def _build_darktable(self, body) -> None:
+        """The controls of the darktable method: darktable's negadoctor (src/iop/negadoctor.c), grouped as its three tabs: film properties, corrections and print properties. With the
+        settings automatic, the film base, density range, offset, white balances, paper black and print exposure are read off the picture (what darktable's pickers do, from the picture's own
+        extremes) and their sliders are greyed; the paper grade and gloss are the person's call either way."""
+        title = QLabel("DARKTABLE NEGADOCTOR")
+        title.setProperty("role", "subtitle")
+        body.addWidget(title)
+        self._dt_widgets: list[QWidget] = [title]
+        top = QWidget()
+        top_layout = QHBoxLayout(top)
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        film_label = QLabel("Film")
+        film_label.setFixedWidth(80)
+        top_layout.addWidget(film_label)
+        self._dt_film = QComboBox()
+        self._dt_film.addItem("Colour film", "color")
+        self._dt_film.addItem("Black and white film", "bw")
+        self._dt_film.setToolTip("darktable's film stock: colour film, or black and white film (one film base for all three channels; the white balance stays, for a warm or sepia tone).")
+        top_layout.addWidget(self._dt_film, 1)
+        self._dt_preset = QComboBox()
+        self._dt_preset.addItem("Preset...", "")
+        for name in negadoctor_logic.PRESETS:
+            self._dt_preset.addItem(name, name)
+        self._dt_preset.setToolTip("darktable's own presets for the module: colour film, and black and white film. Choosing one sets every value below by hand (the automatic settings go off).")
+        top_layout.addWidget(self._dt_preset, 1)
+        body.addWidget(top)
+        self._dt_widgets.append(top)
+        self._dt_auto = QCheckBox("Read the settings from the picture")
+        self._dt_auto.setToolTip("On: the film base, the film's density range, the offset, both white balances, the paper black and the print exposure are worked out from this picture, in darktable's order "
+                                 "(what its colour pickers do, taken from the picture's own thinnest and densest places). Off: the values below are used as they stand. Turning it off keeps the values the picture gave.")
+        body.addWidget(self._dt_auto)
+        self._dt_widgets.append(self._dt_auto)
+        self._dt_rows: dict[str, SliderRow] = {}
+        self._dt_picked_rows: list[SliderRow] = []
+        self._dt_paper_rows: list[SliderRow] = []
+
+        # darktable's three tabs: film properties, corrections, print properties (its notebook in the module)
+        self._dt_tabs = QTabWidget()
+        self._dt_tabs.setDocumentMode(True)
+        self._dt_pages: list[QVBoxLayout] = []
+        for tab_name in ("film properties", "corrections", "print properties"):
+            page = QWidget()
+            layout = QVBoxLayout(page)
+            layout.setContentsMargins(0, THEME.space_sm, 0, 0)
+            layout.setSpacing(THEME.space_sm)
+            layout.addStretch(1)
+            self._dt_pages.append(layout)
+            self._dt_tabs.addTab(page, tab_name)
+        body.addWidget(self._dt_tabs)
+        self._dt_widgets.append(self._dt_tabs)
+        self._dt_tab_index = 0
+
+        def add(key, label, low, high, default, tip, decimals=3, step=0.01, picked=True):
+            row = SliderRow(label, min_value=low, max_value=high, reset_value=default, decimals=decimals, step=step)
+            row.setToolTip(tip)
+            self._dt_rows[key] = row
+            (self._dt_picked_rows if picked else self._dt_paper_rows).append(row)
+            layout = self._dt_pages[self._dt_tab_index]
+            layout.insertWidget(layout.count() - 1, row)
+
+        def heading(text):
+            self._dt_tab_index = {"Film properties": 0, "Corrections": 1, "Print properties": 2}[text]
+
+        heading("Film properties")
+        for i, name in enumerate(("red", "green", "blue")):
+            add(f"dt_dmin_{i}", f"D min {name}", 0.00001, 1.5, negadoctor_logic.Settings().dmin[i], f"D min, the {name} of the film base (the clear film between the frames), as light. darktable reads it with the picker on the rebate.")
+        add("dt_dmax", "D max", 0.1, 6.0, 2.046, "D max: the film's maximum density, the dynamic range of the film from the film base to the densest part of the picture (it corresponds to white after inversion). Raise it to unclip highlights.", decimals=3, step=0.01)
+        self._dt_range = QLabel("")
+        self._dt_range.setProperty("role", "hint")
+        self._dt_range.setWordWrap(True)
+        self._dt_pages[0].insertWidget(self._dt_pages[0].count() - 1, self._dt_range)
+        add("dt_offset", "Scan exposure bias", -1.0, 1.0, -0.05, "A correction for the scan's exposure, in density (darktable's offset). More negative brightens the blacks of the print; set it so the print's blacks just do not clip.", decimals=3, step=0.005)
+        heading("Corrections")
+        for i, name in enumerate(("red", "green", "blue")):
+            add(f"dt_wb_low_{i}", f"Shadows {name}", 0.25, 2.0, 1.0, f"White balance of the shadows, the {name} multiplier of the offset (the base light). Set so the print's blacks are neutral.")
+        for i, name in enumerate(("red", "green", "blue")):
+            add(f"dt_wb_high_{i}", f"Highlights {name}", 0.25, 2.0, 1.0, f"White balance of the highlights, the {name} multiplier of the enlarger's light. Set so the print's whites are neutral.")
+        heading("Print properties")
+        add("dt_black", "Paper black", -0.5, 0.5, 0.0755, "The paper's black: the density correction that lifts or sinks the blacks of the print.", decimals=4, step=0.005)
+        add("dt_gamma", "Paper grade", 1.0, 8.0, 4.0, "The paper's grade (gamma): the contrast of the print. Higher is harder.", decimals=2, step=0.05, picked=False)
+        add("dt_soft_clip", "Paper gloss", 0.0001, 1.0, 0.75, "How the print's highlights roll off (the specular highlights): lower starts the roll-off earlier and keeps more detail in the whites.", decimals=3, step=0.01, picked=False)
+        add("dt_exposure_ev", "Print exposure (EV)", -1.0, 1.0, round(float(np.log2(0.9245)), 4), "The exposure of the print, in stops. darktable stores it as a multiplier between 0.5 and 2.", decimals=3, step=0.01)
+        self._dt_exposure_ev = self._dt_rows["dt_exposure_ev"]
+        self._dt_picked_rows.append(self._dt_rows["dt_exposure_ev"])
+        self._dt_paper_rows = [r for r in self._dt_paper_rows if r is not self._dt_rows["dt_exposure_ev"]]
+        self._dt_rows["dt_dmax"].value_changed.connect(lambda _v=0.0: self._dt_show_range())
+        self._dt_start = QPushButton("Start from the picture's values")
+        self._dt_start.setToolTip("Fill the sliders with what the picture gives now (the seven values darktable's pickers set) and take the settings into your own hands.")
+        self._dt_start.clicked.connect(lambda _c=False: self.negadoctor_values_requested.emit(True))
+        body.addWidget(self._dt_start)
+        self._dt_widgets.append(self._dt_start)
+        self._dt_note = QLabel("")
+        self._dt_note.setProperty("role", "hint")
+        self._dt_note.setWordWrap(True)
+        body.addWidget(self._dt_note)
+        self._dt_widgets.append(self._dt_note)
+        self._dt_film.currentIndexChanged.connect(self._on_dt_film_changed)
+        self._dt_auto.toggled.connect(self._on_dt_auto_toggled)
+        self._dt_preset.activated.connect(self._on_dt_preset)
+
+    def _dt_raw(self) -> dict:
+        """What the negadoctor controls show now (the sliders round to their decimals)."""
+        r = self._dt_rows
+        return {
+            "dt_film": self._dt_film.currentData() or "color", "dt_auto": self._dt_auto.isChecked(),
+            "dt_dmin": tuple(r[f"dt_dmin_{i}"].value() for i in range(3)), "dt_wb_low": tuple(r[f"dt_wb_low_{i}"].value() for i in range(3)), "dt_wb_high": tuple(r[f"dt_wb_high_{i}"].value() for i in range(3)),
+            "dt_dmax": r["dt_dmax"].value(), "dt_offset": r["dt_offset"].value(), "dt_black": r["dt_black"].value(), "dt_gamma": r["dt_gamma"].value(), "dt_soft_clip": r["dt_soft_clip"].value(),
+            "dt_exposure": float(2.0 ** r["dt_exposure_ev"].value()),
+        }
+
+    def _dt_collect(self) -> dict:
+        """The negadoctor settings the controls give. A value whose slider was not touched stays exactly as it was stored: a slider shows a rounded number (the exposure goes through a stop
+        scale), and rounding every other edit's metering would change the picture and the saved settings of a photo that never used this method."""
+        raw, out = self._dt_raw(), {}
+        for key, value in raw.items():
+            base, stored = self._dt_baseline.get(key), self._dt_stored.get(key)
+            if isinstance(value, tuple):
+                out[key] = tuple(stored[i] if abs(value[i] - base[i]) < 1e-9 else value[i] for i in range(3)) if base is not None else value
+            elif isinstance(value, float):
+                out[key] = stored if (base is not None and abs(value - base) < 1e-9) else value
+            else:
+                out[key] = value
+        return out
+
+    def _dt_show(self, m: Metering) -> None:
+        """Put a Metering's negadoctor settings in the controls (nothing is emitted)."""
+        r = self._dt_rows
+        self._dt_film.setCurrentIndex(max(0, self._dt_film.findData(m.dt_film)))
+        self._dt_auto.setChecked(m.dt_auto)
+        for i in range(3):
+            r[f"dt_dmin_{i}"].set_value(m.dt_dmin[i])
+            r[f"dt_wb_low_{i}"].set_value(m.dt_wb_low[i])
+            r[f"dt_wb_high_{i}"].set_value(m.dt_wb_high[i])
+        for key in ("dt_dmax", "dt_offset", "dt_black", "dt_gamma", "dt_soft_clip"):
+            r[key].set_value(getattr(m, key))
+        r["dt_exposure_ev"].set_value(float(np.log2(max(m.dt_exposure, 1e-6))))
+        self._dt_stored = {k: getattr(m, k) for k in ("dt_dmin", "dt_wb_high", "dt_wb_low", "dt_dmax", "dt_offset", "dt_black", "dt_gamma", "dt_soft_clip", "dt_exposure")}
+        self._dt_baseline = self._dt_raw()      # (what the controls show for it: a control that still shows this was not touched)
+
+    def _dt_sync(self) -> None:
+        """The sliders the picture sets are greyed while the settings are automatic; black and white film has one film base."""
+        auto = self._dt_auto.isChecked()
+        for row in self._dt_picked_rows:
+            row.setEnabled(not auto)
+        self._dt_start.setEnabled(True)
+        if (self._conversion.currentData() or "") == "darktable":
+            mono = (self._dt_film.currentData() or "color") == "bw"
+            for i in (1, 2):
+                self._dt_rows[f"dt_dmin_{i}"].setVisible(not mono)
+            first = self._dt_rows["dt_dmin_0"]
+            first.set_label("D min" if mono else "D min red")       # black and white film has the one film base
+            first.setToolTip("D min: the density of the film base, one value for the whole black and white film (as light). darktable reads it with the picker on the rebate." if mono
+                             else "D min, the red of the film base (the clear film between the frames), as light. darktable reads it with the picker on the rebate.")
+            self._dt_show_range()
+        self._dt_note.setText("The film base, density range, offset, balances, paper black and print exposure come from the picture. The paper grade and gloss are yours." if auto
+                              else "These values are used as they stand. Start from the picture's values to see what the picture gives.")
+
+    def _dt_show_range(self) -> None:
+        """The film's dynamic range in words: D max is the density from the film base to the densest part, and 0.301 of density is one stop."""
+        d_max = self._dt_rows["dt_dmax"].value()
+        mono = (self._dt_film.currentData() or "color") == "bw"
+        self._dt_range.setText(f"Dynamic range of the {'black and white ' if mono else ''}film: D max {d_max:.2f} = {d_max / 0.30103:.1f} stops from the film base to the densest part.")
+
+    def _on_dt_film_changed(self, _index: int) -> None:
+        self._dt_sync()
+        self._on_metering_slider(0.0)
+
+    def _on_dt_auto_toggled(self, on: bool) -> None:
+        if not on:
+            self.negadoctor_values_requested.emit(False)       # (turning it off keeps what the picture gave: they are shown first)
+        self._dt_sync()
+        self._on_metering_slider(0.0)
+
+    def _on_dt_preset(self, _index: int) -> None:
+        name = self._dt_preset.currentData()
+        self._dt_preset.setCurrentIndex(0)
+        if not name:
+            return
+        s = negadoctor_logic.PRESETS[name]
+        m = dataclasses.replace(self._metering, dt_film=s.film, dt_dmin=s.dmin, dt_wb_high=s.wb_high, dt_wb_low=s.wb_low, dt_dmax=s.d_max, dt_offset=s.offset, dt_black=s.black, dt_gamma=s.gamma,
+                                dt_soft_clip=s.soft_clip, dt_exposure=s.exposure, dt_auto=False)
+        for w in (self._dt_film, self._dt_auto, *self._dt_rows.values()):
+            w.blockSignals(True)
+        self._dt_show(m)
+        for w in (self._dt_film, self._dt_auto, *self._dt_rows.values()):
+            w.blockSignals(False)
+        self._dt_sync()
+        self._on_metering_slider(0.0)
+
+    def show_negadoctor_values(self, values: dict | None, take: bool = False) -> None:
+        """The settings the picture gave (None: the method has not drawn a picture yet). `take`: the person asked to start from them, so the settings go to hand."""
+        if values is None:
+            self._dt_note.setText("Choose the darktable method and let the picture draw once.")
+            return
+        m = dataclasses.replace(self._metering, **values)
+        widgets = (self._dt_film, self._dt_auto, *self._dt_rows.values())
+        for w in widgets:
+            w.blockSignals(True)
+        self._dt_show(dataclasses.replace(m, dt_auto=False if take else self._dt_auto.isChecked()))
+        for w in widgets:
+            w.blockSignals(False)
+        self._dt_sync()
+        if take:
+            self._on_metering_slider(0.0)
 
     def _build_noritsu(self, body) -> None:
         """The controls of the Noritsu look (a port of noritsu-tool: its --stock, --lab, --real-curve, --contrast, --toe, --gamma, --sat, --dmin-pct, --dmax-pct, --no-border and --no-auto-wb)."""

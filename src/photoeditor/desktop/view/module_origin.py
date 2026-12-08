@@ -11,7 +11,8 @@ BOTH = "NegPy & EFAS"     # a module with a part of each: Negative has NegPy's c
 
 ORIGINS: dict[str, str] = {
     # ported from darktable
-    "Retouch": DARKTABLE, "Masks": DARKTABLE, "Watermark": DARKTABLE, "Tagging": DARKTABLE, "Tags": DARKTABLE, "Diffuse or Sharpen": DARKTABLE, "Tone Equalizer": DARKTABLE, "Color Balance RGB": DARKTABLE,
+    "Retouch": DARKTABLE, "Masks": DARKTABLE, "Watermark": DARKTABLE, "Tagging": DARKTABLE, "Tags": DARKTABLE, "Diffuse or Sharpen": DARKTABLE, "Contrast Equalizer": DARKTABLE, "Tone Equalizer": DARKTABLE, "Color Balance RGB": DARKTABLE,
+    "Find Location": DARKTABLE, "Locations": DARKTABLE, "Map Settings": DARKTABLE, "Geotagging": DARKTABLE, "Image Information": DARKTABLE,        # the Maps view's modules
     # ported from NegPy
     "Negative": BOTH, "Sharpening": BOTH, "Chroma Denoise": NEGPY, "Dust & Scratches": NEGPY, "Local Contrast": NEGPY, "Flat Field": NEGPY, "Print Response": NEGPY, "Color Toning": NEGPY, "Scanner": NEGPY, "Scan Setup": NEGPY, "Scan": NEGPY,
     # made for EFAS

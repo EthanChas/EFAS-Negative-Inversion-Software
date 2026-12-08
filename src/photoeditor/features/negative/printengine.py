@@ -22,11 +22,16 @@ Stages 3 to 6 are one curve per channel of the unmixed density, so they are buil
 import json
 import os
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+
+from ..lut import strips
+
+_WORKERS = max(1, min(8, os.cpu_count() or 1))
 
 # density image
 TRANSFER_CURVES = ("srgb", "bt709", "linear")   # how a scan's codes were encoded from light (see density_table)
@@ -143,20 +148,31 @@ def mixing_matrix(matrix, strength: float) -> np.ndarray:
 
 
 def density_codes(pixels: np.ndarray, settings: Settings = Settings()) -> np.ndarray:
-    """The scan as a density image: uint16 codes, density = code / DENSITY_SCALE, with the dyes' crosstalk taken out."""
+    """The scan as a density image: uint16 codes, density = code / DENSITY_SCALE, with the dyes' crosstalk taken out.
+    The bands of rows are independent, so they are worked on by several threads at once (numpy lets go of the GIL in the lookup and the matrix product): the same numbers, a few times sooner."""
     table = density_table(pixels.dtype, settings.transfer)
     m = mixing_matrix(settings.unmix_matrix, settings.unmix_strength).astype(np.float32)
     unmix = not np.allclose(m, np.eye(3), atol=1e-6)
+    bw = None if settings.bw_weights is None else np.asarray(settings.bw_weights, dtype=np.float32)
     h, w = pixels.shape[:2]
     out = np.empty((h, w, 3), dtype=np.uint16)
     step = max(1, (1 << 21) // max(w, 1))
-    for y in range(0, h, step):
+
+    def band(y: int) -> None:
         d = table[pixels[y:y + step]]
         if unmix:
             d = d @ m.T
-        if settings.bw_weights is not None:      # B&W from colour: one density, from the layers' own through the filter's weights, on all three channels
-            d = np.repeat((d @ np.asarray(settings.bw_weights, dtype=np.float32))[..., None], 3, axis=-1)
+        if bw is not None:      # B&W from colour: one density, from the layers' own through the filter's weights, on all three channels
+            d = np.repeat((d @ bw)[..., None], 3, axis=-1)
         out[y:y + step] = np.clip(np.rint(d * DENSITY_SCALE), 0, 65535).astype(np.uint16)
+
+    starts = range(0, h, step)
+    if len(starts) < 2 or h * w < (1 << 22):
+        for y in starts:
+            band(y)
+    else:
+        with ThreadPoolExecutor(max_workers=min(len(starts), _WORKERS, strips.workers()), initializer=strips.pool_initializer()) as pool:
+            list(pool.map(band, starts))
     return out
 
 

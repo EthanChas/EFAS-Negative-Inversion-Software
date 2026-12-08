@@ -9,6 +9,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+from ..safefile import replace_file
 
 FORMAT = "efas-conversion-record"
 VERSION = 1
@@ -63,5 +64,5 @@ def write_record(dest_picture: str, record: dict) -> str:
     tmp = path + ".part"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(record, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    replace_file(tmp, path)
     return path

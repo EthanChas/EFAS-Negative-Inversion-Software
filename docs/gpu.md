@@ -12,7 +12,7 @@ These stages work on every pixel by itself, and they are the ones that cost the 
 4. the colour work in OKLCH: **Vibrance, the Color Mixer, the scanner colour response and Color Toning**
 5. the **vignette**
 
-Two of darktable's modules have a program of their own on the card, because they are the slowest in EFAS: **Color Balance RGB** (a program that grades every pixel by itself, in darktable UCS; the old JzAzBz formula stays on the processor) and **Diffuse or Sharpen** (the wavelet decomposition and the heat equation on whole-picture buffers; see below).
+Three of darktable's modules have a program of their own on the card (the third, the **Contrast Equalizer**, is described in [contrast-equalizer.md](contrast-equalizer.md): its wavelet scales and its Lab conversions run in `features/gpu/contrasteq.py`; 8 s on a preview and 173 s at 24 megapixels on the processor, 0.1 s and 1.6 s on the card). The first two are **Color Balance RGB** (a program that grades every pixel by itself, in darktable UCS; the old JzAzBz formula stays on the processor) and **Diffuse or Sharpen** (the wavelet decomposition and the heat equation on whole-picture buffers; see below).
 
 Everything else stays on the processor: denoise, sharpening, local contrast, the geometry (rotation, straightening, distortion, keystone), dust repair, the edge tools, the border, the watermark and the histogram. The RAW decoding and the inversion's measuring are unchanged too.
 
@@ -67,6 +67,8 @@ The card opens in the background when the editor starts (it takes about a second
 Color Balance RGB is one program: a band of rows goes up as packed 8-bit RGB, every pixel is decoded, graded in Filmlight Yrg, given its saturation and brilliance with darktable UCS's gamut map, and encoded, and the band comes back. It matches the processor's picture to within one level.
 
 Diffuse or Sharpen keeps the whole picture in float buffers on the card (16 bytes a pixel, a buffer for each wavelet scale and a few more), runs every iteration there (two passes of the B-spline for each scale on the way down, one pass of the heat equation for each on the way up) and fetches the result once at the end. A picture that does not fit in one pass (more than about 7 megapixels) is cut into strips with an overlap, as the processor path does; a setting whose radii are so large that the overlap would be most of the strip (darktable's *dehaze* and *local contrast* on a very large scan) is left to the processor, which is then slow. It matches the processor's picture to within one level. The limit above applies between iterations.
+
+A picture too big for the card in one go is cut into strips with an overlap; a strip is used when its core is at least twice the overlap and its buffers (`scales + 5` of them, 16 bytes a pixel) fit in about 2.2 GB. A very large radius (dehaze, local contrast) fails both tests at 24 megapixels, and is then done on a smaller copy (see [diffuse-or-sharpen.md](diffuse-or-sharpen.md)).
 
 ## For developers
 

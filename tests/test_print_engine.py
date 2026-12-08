@@ -184,7 +184,7 @@ def test_the_dropdown_offers_modern_first_and_original_and_follows_the_photo():
         from photoeditor.features.negative.metering import Metering
         p = NegativeToolPanel()
         box = p._conversion
-        assert [box.itemText(i) for i in range(box.count())] == ["NegPy Conversion (film & paper)", "Original (stretch)", "NegPy 0.56 (old)", "Noritsu look (noritsu-tool)"]
+        assert [box.itemText(i) for i in range(box.count())] == ["NegPy Conversion (film & paper)", "Original (stretch)", "NegPy 0.56 (old)", "Noritsu look (noritsu-tool)", "darktable negadoctor"]
         assert box.currentData() == "print", "NegPy Conversion is the default"
         assert not any(r.isHidden() for r in (*p._print_rows.values(), *p._trim_rows, p._film, p._encoding))
         got = []
@@ -242,13 +242,17 @@ def test_the_film_profiles_from_negpy_are_bundled_and_usable(tmp_path, monkeypat
     monkeypatch.setenv("PHOTOEDITOR_DATA_DIR", str(tmp_path))
     found = printengine.profiles()
     bundled = [k for k, v in found.items() if v["source"] == "bundled"]
-    assert len(bundled) == 16 and {"kodak_portra_400", "fujifilm_pro_400h", "kodak_ektar_100", "kodak_vision3_500t"} <= set(bundled)
+    assert len(bundled) == 22 and {"kodak_portra_400", "fujifilm_pro_400h", "kodak_ektar_100", "kodak_vision3_500t"} <= set(bundled)
+    assert {"fujifilm_100", "fujifilm_superia_premium_400", "kodak_pro_image_100", "kodak_verita_200d", "kodak_vision3_200t", "kodak_vision3_50d"} <= set(bundled), "the six NegPy 0.68.0 added"
+    assert {"kodak_portra_160", "kodak_portra_400", "kodak_portra_800"} <= set(bundled) and not any("ektacolor_pro" in k for k in bundled), "Portra keeps its id, so photos edited with it still find it"
     assert list(found)[:2] == ["generic", "none"], "generic and none come first in the menu"
     for key, info in found.items():
         m = np.array(info["matrix"])
         assert m.shape == (3, 3) and np.all(np.isfinite(m)), key
         assert np.allclose(printengine.mixing_matrix(m, 1.0).sum(axis=1), 1.0), key
-    assert printengine.matrix_for("kodak_portra_400")[1][0] == pytest.approx(-0.129) and printengine.matrix_for("nonsense") == printengine.GENERIC_UNMIX
+    assert printengine.matrix_for("kodak_portra_400")[1][0] == pytest.approx(-0.0894) and printengine.matrix_for("nonsense") == printengine.GENERIC_UNMIX, "Portra 400 is NegPy 0.68.0's refit (its Ektacolor Pro 400)"
+    assert printengine.matrix_for("kodak_ektar_100")[0] == pytest.approx((1.0, -0.0739, -0.0004)) and printengine.matrix_for("kodak_vision3_250d")[0] == pytest.approx((1.0, -0.0906, 0.0091)), "refit from the datasheets"
+    assert found["fujifilm_superia_premium_400"]["name"] == "Fujicolor Superia Premium 400 (approx)" and found["kodak_portra_160"]["name"] == "Kodak Portra 160 (approx)"
     assert np.allclose(printengine.mixing_matrix(printengine.matrix_for("none"), 1.0), np.eye(3))
     assert "NegPy" in open(printengine._BUNDLED + "/README.md", encoding="utf-8").read(), "the source and licence are stated next to the data"
     # a profile of the user's own

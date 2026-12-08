@@ -31,6 +31,10 @@ DEFAULTS: dict[str, Any] = {
     "startup_screen": True,
     "startup_sound": True,
     "hover_modules": False,
+    "histogram_mini": True,           # the little histogram icon beside the White Balance panel's "?": on, shutting that panel turns it into a small histogram on the picture
+    "hq_prewarm": True,               # after a photo opens and things go quiet, the full-size (HQ) render is run once in the background so the HQ button is quick
+    "scan_tab": True,                 # the Scan tab on the tool rail (off: it is not shown)
+    "tabs_expand_on_hover": True,     # the tool rail widens to show the tabs' names while the mouse is over it (off: icons only)
     "workbench_library": True,
     "hq_always": False,
     "collapse_on_tab_change": True,
@@ -40,6 +44,7 @@ DEFAULTS: dict[str, Any] = {
     "histogram_log": False,
     "histogram_split": False,
     "histogram_curve": False,
+    "histogram_open": True,       # the histogram panel is open (False: shut to its title bar)
     "histogram_style": "chunky",
     "hover_preview": True,
     "slideshow_interval": 5.0,
@@ -56,7 +61,22 @@ DEFAULTS: dict[str, Any] = {
     "slideshow_video_fps": 30,
     "ffmpeg_path": "",
     "hotstack_folders": [],
+    "welcome_done": False,    # the first-run window (which program do you come from?) has been shown (desktop/view/welcome_dialog.py)
     "quick_modules": [],       # the keys of the modules on the Favorites tab, in the person's order (features/quicktab/logic.py)
+    "map_source": "OpenStreetMap I",   # the Maps view (features/maps): the map pictures it draws, by name (features/maps/sources.py)
+    "map_show_osd": True,      # the zoom, arrows, scale, coordinates and credit drawn on the map
+    "map_filter_images": False,   # only the photos of the Workbench's list are on the map (off: every photo in the library that has a place)
+    "map_max_images": 100,     # the most markers drawn at once
+    "map_group_factor": 25,    # how big an area photos are grouped in (100: about a marker's size)
+    "map_min_group": 1,        # how many photos have to be at one place to make a group
+    "map_thumbnails": "thumbnails",   # what a marker shows: thumbnails (the picture and a count), count (the count, the picture when the pointer is over it) or none
+    "map_max_outline": 10000,  # the most points of a found place's outline that are drawn
+    "map_lat": 20.0,           # where the map was left (the centre and the zoom)
+    "map_lon": 0.0,
+    "map_zoom": 2,
+    "map_location_shape": 0,   # the shape a new location gets: 0 circle, 1 rectangle
+    "map_timezone": "UTC",     # the camera's time zone, for matching photos to a GPX track
+    "map_filmstrip": True,     # the strip of photos along the bottom of the Maps view (Ctrl+F)
     "folded_sections": {},     # which sections inside the modules the person closed (True) or opened (False), by "module/Title"
     "scan_backend": "",       # the scanner backend the Scan tab last used (features/scanning/registry.py); "" is the first
     "scan_device": "",        # the scanner (its id) the Scan tab last used
@@ -109,7 +129,7 @@ def _clean(data: Any) -> dict[str, Any]:
         out["histogram_style"] = data["histogram_style"]
     if data.get("raw_demosaic") in DEMOSAIC_CHOICES:
         out["raw_demosaic"] = data["raw_demosaic"]
-    for key in ("raw_auto_bright", "raw_linear", "auto_advance", "backup_auto", "check_updates", "advanced_mode", "scan_quality", "startup_screen", "startup_sound", "hover_modules", "module_colours", "workbench_library", "hq_always", "collapse_on_tab_change", "film_reference_online", "crop_roll_same_size", "hover_preview", "error_marks_visible", "histogram_log", "histogram_split", "histogram_curve"):
+    for key in ("raw_auto_bright", "raw_linear", "auto_advance", "backup_auto", "check_updates", "advanced_mode", "scan_quality", "startup_screen", "startup_sound", "hover_modules", "hq_prewarm", "scan_tab", "tabs_expand_on_hover", "module_colours", "workbench_library", "hq_always", "collapse_on_tab_change", "film_reference_online", "crop_roll_same_size", "hover_preview", "error_marks_visible", "histogram_log", "histogram_mini", "histogram_split", "histogram_curve", "histogram_open"):
         if isinstance(data.get(key), bool):
             out[key] = data[key]
     for key in ("slideshow_shuffle", "slideshow_loop", "slideshow_captions", "slideshow_edits", "slideshow_progress", "live_open_editor", "live_clear_folder", "gpu_enabled"):
@@ -134,10 +154,30 @@ def _clean(data: Any) -> dict[str, Any]:
     for key in ("tether_sdk_dir", "tether_folder", "live_date_folder"):   # the folder of Canon's own SDK, where tethered pictures are saved, where Finish Session puts its day folders
         if isinstance(data.get(key), str):
             out[key] = data[key].strip()[:500]
+    if isinstance(data.get("welcome_done"), bool):
+        out["welcome_done"] = data["welcome_done"]
     if isinstance(data.get("quick_modules"), list):
         from ..quicktab import logic as quick_logic
 
         out["quick_modules"] = quick_logic.clean(data["quick_modules"])
+    from ..maps import sources as map_sources
+    if data.get("map_source") in map_sources.names():
+        out["map_source"] = data["map_source"]
+    for key in ("map_show_osd", "map_filter_images", "map_filmstrip"):
+        if isinstance(data.get(key), bool):
+            out[key] = data[key]
+    for key, low, high in (("map_max_images", 1, 10000), ("map_group_factor", 1, 400), ("map_min_group", 1, 100), ("map_max_outline", 0, 1000000), ("map_zoom", 0, 19)):
+        if isinstance(data.get(key), int) and not isinstance(data.get(key), bool):
+            out[key] = max(low, min(high, data[key]))
+    if data.get("map_thumbnails") in ("thumbnails", "count", "none"):
+        out["map_thumbnails"] = data["map_thumbnails"]
+    if data.get("map_location_shape") in (0, 1) and not isinstance(data.get("map_location_shape"), bool):
+        out["map_location_shape"] = data["map_location_shape"]
+    for key, low, high in (("map_lat", -90.0, 90.0), ("map_lon", -180.0, 180.0)):
+        if isinstance(data.get(key), (int, float)) and not isinstance(data.get(key), bool):
+            out[key] = float(max(low, min(high, data[key])))
+    if isinstance(data.get("map_timezone"), str) and 0 < len(data["map_timezone"]) <= 60:
+        out["map_timezone"] = data["map_timezone"]
     if isinstance(data.get("folded_sections"), dict):
         out["folded_sections"] = {str(k)[:120]: v for k, v in list(data["folded_sections"].items())[:400] if isinstance(v, bool)}
     if isinstance(data.get("tether_prefix"), str) and data["tether_prefix"].strip():

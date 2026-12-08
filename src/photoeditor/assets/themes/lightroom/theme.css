@@ -1,0 +1,158 @@
+/* Lightroom: EFAS arranged and coloured like Adobe Lightroom Classic's Develop module (it comes with EFAS; the first-run window offers it to people who come from Lightroom).
+
+   What is the same as Lightroom: the dark grey interface with light grey text; a left column of Presets, Snapshots and History (and the Library's folders and collections, which Lightroom
+   shows as Collections) beside the picture, and on the right a single column of panels with no tab rail: the histogram at the top and then every group of modules one under another,
+   each with a title bar and a small open/close arrow at its right end; the filmstrip along the bottom; and at the top right the buttons that take you between the views, called Library
+   and Develop (then Map, Slideshow and Classroom, which are EFAS's).
+
+   What is EFAS's: the modules in the column are EFAS's own (Convert comes first, as the negative is what gets worked on first), and the Navigator, the Favorites tab (search finds them) and the
+   star in each module's title bar are EFAS's. Lightroom's greys are matched by eye from its default dark interface, not sampled from it: every colour below can be changed.
+   Everything below is optional: delete a line to use the Modern theme's value. */
+
+:root {
+  --name: "Lightroom";
+  --description: "Dark grey like Lightroom Classic: Presets, Snapshots and History on the left, one column of panels on the right, the filmstrip below, Library and Develop on top.";
+  --base: modern;
+
+  /* surfaces: the panels a mid-dark grey, the picture's surround and the fields darker, the buttons a step lighter */
+  --bg-app: #333333;
+  --bg-panel: #333333;
+  --bg-input: #262626;
+  --bg-button: #404040;
+  --bg-hover: #4a4a4a;
+  --bg-pressed: #2c2c2c;
+  --bg-selected: #555555;
+  --border-color: #1d1d1d;
+  --bevel-light: #4f4f4f;
+  --track: #1f1f1f;
+
+  /* text: light grey, white for what is chosen */
+  --text-primary: #d9d9d9;
+  --text-secondary: #b8b8b8;
+  --text-hint: #8f8f8f;
+  --text-muted: #6e6e6e;
+
+  /* the accent: a quiet blue for ticks, the focused field and a switch that is on */
+  --accent: #4d8fd1;
+  --accent-hover: #6ba6e3;
+  --on-accent: #ffffff;
+
+  --status-success: #7fb07a;
+  --status-warning: #d3a53c;
+  --status-critical: #e0605c;
+
+  /* type: Myriad Pro, as Lightroom; Segoe UI where it is not installed */
+  --font-family: "Myriad Pro";
+  --font-family-fallback: "Segoe UI";
+  --font-size-small: 9;
+  --font-size-base: 10;
+  --font-size-header: 10;
+  --font-size-title: 11;
+
+  /* almost square corners, hairline dark borders, tight spacing */
+  --radius-sm: 1;
+  --radius-md: 2;
+  --border-width: 1;
+  --title-bar-height: 28;
+  --slider-steps: 1000;
+  --space-sm: 3;
+  --space-md: 6;
+  --space-lg: 10;
+  --space-xl: 14;
+
+  /* a module's title bar: a darker band, its arrow at the right end, no picture, and nothing to say it has been touched but the small mark beside the name */
+  --module-header-bg: #2a2a2a;
+  --module-arrow-side: right;
+  --module-icons: off;
+  --changed-star: #d9d9d9;
+  --changed-mark: dot;
+  --module-slide-ms: 120ms;
+
+  /* sections inside a module: just their title, over a thin line */
+  --fold-head-bg: #333333;
+  --fold-head-border: #1d1d1d;
+  --fold-head-hover-border: #4f4f4f;
+  --fold-rail: #4f4f4f;
+  --fold-rail-alpha: 0;
+  --fold-rail-width: 0px;
+  --fold-body-tint-alpha: 0;
+  --fold-head-height: 24px;
+  --fold-head-radius: 0px;
+  --fold-slide-ms: 120ms;
+  --fold-head-style: underline;
+
+  --dropdown-frame-bg: #333333;
+  --dropdown-frame-border: #1d1d1d;
+  --dropdown-frame-radius: 2px;
+  --dropdown-field-edge: #4a4a4a;
+  --dropdown-field-radius: 1px;
+  --dropdown-arrow-bg: #404040;
+  --dropdown-arrow-hover-border: #4f4f4f;
+
+  /* icons: one light grey for all of them */
+  --icon-color-mode: all;
+  --icon-color: #b8b8b8;
+  --icon-size-percent: 100%;
+
+  /* the window, arranged as Lightroom's Develop module is: the left column's panels in Lightroom's order (then EFAS's own that Lightroom has elsewhere), the modules in a single column
+     (EFAS's tabs, top to bottom, with Convert first), the filmstrip below, Library and Develop in the corner */
+  --layout-left-panels: presets,snapshots,history,library,masks,versions,tagging,export;
+  --layout-tool-tabs: negative,exposure,color,detail,correction,watermark,metadata,scan,plugins,active,quick;
+  --layout-side-panels: left;
+  --layout-tool-rail: left;
+  --layout-modules: stacked;
+  --layout-view-names: lightroom;
+  --layout-filmstrip: bottom;
+  --layout-left-width: 250;
+  --layout-sidebar-width: 320;
+
+  --splash-bg: #333333;
+  --splash-border: #4f4f4f;
+  --splash-text: #d9d9d9;
+  --splash-dim: #8f8f8f;
+  --splash-ray: #4d8fd1;
+}
+
+/* ---- the menu bar and the views at its right: the darkest band, the views as plain words, the one you are in white */
+QMenuBar { background: #232323; color: #b8b8b8; border-bottom: 1px solid #1a1a1a; }
+QMenuBar::item { padding: 4px 9px; background: transparent; }
+QMenuBar::item:selected { background: #3a3a3a; color: #ffffff; }
+QMenuBar QPushButton { background: transparent; border: none; border-radius: 0px; color: #8f8f8f; padding: 0px 12px; }
+QMenuBar QPushButton:hover { color: #d9d9d9; border: none; }
+QMenuBar QPushButton:checked { background: transparent; color: #ffffff; border: none; font-weight: bold; }
+
+/* ---- module titles: bold, as Lightroom's panel names */
+QLabel[role="mini_header_text"] { font-weight: bold; }
+
+/* ---- sliders: a thin dark groove, no fill, a small light handle (Lightroom's has a pointer shape; this one is round) */
+QSlider:horizontal { min-height: 20px; }
+QSlider::groove:horizontal { height: 2px; background: #1f1f1f; border-radius: 0px; }
+QSlider::sub-page:horizontal { background: #1f1f1f; border-radius: 0px; }
+QSlider::add-page:horizontal { background: #1f1f1f; border-radius: 0px; }
+QSlider::handle:horizontal { background: #b8b8b8; border: none; width: 9px; height: 9px; margin: -4px 0; border-radius: 4px; }
+QSlider::handle:horizontal:hover { background: #ffffff; }
+QSlider::handle:horizontal:pressed { background: #ffffff; }
+
+/* ---- scroll bars: thin, square, dark */
+QScrollBar:vertical { background: #2a2a2a; width: 10px; margin: 0; }
+QScrollBar:horizontal { background: #2a2a2a; height: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #555555; min-height: 28px; border-radius: 0px; margin: 0px; }
+QScrollBar::handle:horizontal { background: #555555; min-width: 28px; border-radius: 0px; margin: 0px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: #6a6a6a; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; background: none; border: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+
+/* ---- buttons: flat dark grey with a hairline edge; the chosen one lighter, with white text */
+QPushButton { border-radius: 2px; padding: 4px 10px; border: 1px solid #1d1d1d; }
+QPushButton:hover { border: 1px solid #5a5a5a; }
+QPushButton:checked { background: #5a5a5a; border: 1px solid #1d1d1d; color: #ffffff; }
+
+/* ---- tips and menus */
+QToolTip { background-color: #2a2a2a; color: #d9d9d9; border: 1px solid #1d1d1d; padding: 3px 5px; }
+QMenu { background: #2a2a2a; border: 1px solid #1d1d1d; padding: 2px; }
+QMenu::item { padding: 4px 22px 4px 12px; }
+QMenu::item:selected { background: #4a4a4a; color: #ffffff; }
+QMenu::separator { height: 1px; background: #1d1d1d; margin: 3px 6px; }
+
+QProgressBar { border: 1px solid #1d1d1d; background: #262626; border-radius: 0px; text-align: center; color: #d9d9d9; }
+QProgressBar::chunk { background: #4d8fd1; }

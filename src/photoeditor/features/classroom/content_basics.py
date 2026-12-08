@@ -61,7 +61,7 @@ Because the frames of one roll share so much (the film, the light, the camera), 
 
     Lesson("window-tour", "start", "A tour of the window", "Name the main parts of the screen so the rest of the guide makes sense.",
            r"""
-**The view buttons** (top right) switch between the program's pages: **Slideshow** plays your photos, **Maps** is still to come, **Classroom** is this guide, **Workbench** is the whole-library grid (press `W`), and **Editor** is where you edit one photo (press `D`).
+**The view buttons** (top right) switch between the program's pages: **Slideshow** plays your photos, **Maps** is a world map of where your photos were taken (and where you can put them), **Classroom** is this guide, **Workbench** is the whole-library grid (press `W`), and **Editor** is where you edit one photo (press `D`).
 
 ## In the editor
 
@@ -243,7 +243,9 @@ A digital picture is a grid of **pixels**. A 24-megapixel picture has 24 million
 Every digital picture is a little soft, and film scans especially. **Sharpening** increases the contrast along edges so detail looks crisper. It cannot add detail that is not there, and too much creates ugly bright halos around edges and exaggerates grain. Sharpen **last**, lightly. See [[sharpening-module]].
 
 TIP: Turn on **focus peaking** (`Ctrl+Shift+F`) to paint the sharply-focused edges of the picture, which makes it easy to check whether a scan is in focus.
-""", keywords=("sharp", "blur", "soft", "pixels", "megapixels", "resolution", "focus peaking"), see=("sharpening-module", "scanning-exposure")),
+
+TIP: The **grain focuser** (`Shift+L`, or Edit > Grain Focuser) puts a round loupe at the cursor that shows the picture's own pixels with no smoothing (the full-size picture is rendered in the background for it, so the badge says *rendering export…* for a moment and then *export* with the picture's size, one picture pixel to one dot of the monitor), and an **acutance** figure under it: the higher the number, the sharper that part of the frame. Move it from the centre to the corners to see where the scan is sharpest. With HQ on the picture on screen is already the full one; compare parts of one frame, not one frame with another. `Esc` puts it away. It comes from NegPy.
+""", keywords=("sharp", "blur", "soft", "pixels", "megapixels", "resolution", "focus peaking", "grain focuser", "loupe", "acutance"), see=("sharpening-module", "scanning-exposure")),
 
     Lesson("raw-and-bit-depth", "photo", "RAW, JPEG and bit depth", "Know why scanning in RAW matters and what 8-bit and 16-bit mean.",
            r"""

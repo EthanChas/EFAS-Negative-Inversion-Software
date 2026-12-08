@@ -31,6 +31,8 @@ PROP_EVF_ZOOM = 0x00000507        # the camera's own live-view zoom: 1 (the whol
 EVF_ZOOMS = (1, 5, 10)
 PROP_EVF_ZOOM_POSITION = 0x00000508   # where the zoomed picture sits: the top-left corner of the zoom frame, in the live picture's own coordinates
 PROP_EVF_COORDINATE_SYSTEM = 0x00000540   # the size those coordinates are in
+PROP_EVF_IMAGE_POSITION = 0x0000050B      # where the picture the camera sent lies, in those coordinates (top-left corner; from Canon's EDSDKTypes.h as remembered: not checked against the header here)
+PROP_EVF_ZOOM_RECT = 0x00000541           # what the zoom shows, in those coordinates (from the same header, same caveat)
 
 # values
 EVF_OUTPUT_TFT = 1       # the live picture goes to the camera's own screen
@@ -77,6 +79,12 @@ class Point(ctypes.Structure):
 
 class Size(ctypes.Structure):
     _fields_ = [("width", c_int32), ("height", c_int32)]
+
+
+class Rect(ctypes.Structure):
+    """EdsRect: a corner and a size."""
+
+    _fields_ = [("x", c_int32), ("y", c_int32), ("width", c_int32), ("height", c_int32)]
 
 
 class PropertyDesc(ctypes.Structure):

@@ -1,3 +1,4 @@
+import os
 import sys
 
 
@@ -15,6 +16,7 @@ def main() -> None:
     from . import startup_screen
     from .features.settings import logic as settings
 
+    first_run = not os.path.isfile(settings.settings_path())        # no settings saved yet: this is the first time EFAS starts (or EFAS_FORCE_WELCOME says to ask)
     splash = startup_screen.launch(settings.load())
     from . import assets_check
 
@@ -51,12 +53,26 @@ def main() -> None:
     app.setStyle("Fusion")
     theme_runtime.apply(app)  # the saved theme (Settings > Themes): colours, font, stylesheet
 
+    from PyQt6.QtCore import QTimer
+
+    from .features.support import stallwatch
+
+    stall = stallwatch.StallWatch()           # writes "UI stalled for ..." lines to the log when the window thread is stuck for a third of a second or more
+    beat = QTimer(app)
+    beat.timeout.connect(stall.beat)
+    beat.start(stallwatch.BEAT_MS)
+    app.aboutToQuit.connect(stall.stop)
+
     startup_screen.report(splash, 0.70, "Building the window")
     window = AppWindow()
     startup_screen.report(splash, 0.92, "Opening your session")
     window.controller.daily_backup()
     window.showMaximized()
     window.restore_session()
+    if first_run or os.environ.get("EFAS_FORCE_WELCOME"):
+        from PyQt6.QtCore import QTimer
+
+        QTimer.singleShot(400, window.show_welcome)        # (once the window has been drawn)
     startup_screen.dismiss(splash)     # the screen finishes its sequence and fades away
     if found.problems:
         applog.logger().warning("Files of the program are missing or broken: %s", "; ".join(found.problems))
@@ -64,6 +80,7 @@ def main() -> None:
 
         QMessageBox.warning(window, "Some files of the program are missing or broken", "The startup check found:\n\n" + "\n".join(found.problems[:12])
                             + ("\n..." if len(found.problems) > 12 else "") + "\n\nThe program carries on, but parts of it may not work. Reinstalling restores them.")
+    stall.start()        # (only now: building the window and bringing back the session are slow by nature and run before the event loop)
     exit_code = app.exec()
     sip.delete(window)
     sip.delete(app)

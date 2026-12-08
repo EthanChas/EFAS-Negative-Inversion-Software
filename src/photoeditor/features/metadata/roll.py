@@ -2,7 +2,9 @@
 
 import dataclasses
 import datetime as dt
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 from .capture import parse_capture_date
@@ -13,6 +15,36 @@ KNOWN_FILMS: dict[str, tuple[int, str, str]] = {
     "Kodak Gold 200": (200, "35mm", "ColorNegative"),
     "Ilford Delta 400": (400, "35mm", "B&W Negative"),
 }
+_BUNDLED_FILMS: dict[str, tuple[int, str, str]] | None = None
+
+
+def _bundled_films() -> dict[str, tuple[int, str, str]]:
+    """The bundled film stock list (assets/gear/film_stocks.json: NegPy's, over a hundred stocks) as {lower-case name: (ISO, format, colour type)}, each stock under its display name
+    ("Kodak Ektar 100") and under its maker and name."""
+    global _BUNDLED_FILMS
+    if _BUNDLED_FILMS is None:
+        found: dict[str, tuple[int, str, str]] = {}
+        try:
+            with open(Path(__file__).resolve().parents[2] / "assets" / "gear" / "film_stocks.json", encoding="utf-8") as handle:
+                for stock in json.load(handle):
+                    info = (int(stock["iso"]), str(stock.get("format", "")), str(stock.get("colorType", "")))
+                    for name in (stock.get("displayName"), f"{stock.get('manufacturer', '')} {stock.get('stockName', '')}"):
+                        if name and name.strip():
+                            found.setdefault(name.strip().casefold(), info)
+        except (OSError, ValueError, KeyError, TypeError):
+            found = {}
+        _BUNDLED_FILMS = found
+    return _BUNDLED_FILMS
+
+
+def known_film(name: str) -> Optional[tuple[int, str, str]]:
+    """(ISO, format, colour type) of a film EFAS knows by name - the three it has canisters for, else any stock in the bundled list (not case-sensitive) - or None."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    return KNOWN_FILMS.get(name) or _bundled_films().get(name.casefold())
+
+
 CANISTER_KEYS = {"Fomapan 200": "fomapan_200", "Kodak Gold 200": "kodak_gold_200", "Ilford Delta 400": "ilford_delta_400"}
 
 
@@ -92,7 +124,7 @@ def compose(frame: MetadataConfig, roll: RollCard, index: Optional[int] = None, 
     if roll.lens.strip():
         changes.update(lens_make="", lens_model=roll.lens.strip(), lens_id="", focal_length_mm=None, max_aperture=None)
     if roll.film.strip():
-        info = KNOWN_FILMS.get(roll.film.strip())
+        info = known_film(roll.film)
         changes.update(film=roll.film.strip(), film_stock_id="", film_iso=roll.iso if roll.iso else (info[0] if info else None))
         if info:
             changes["film_color_type"] = info[2]

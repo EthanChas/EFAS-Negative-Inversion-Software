@@ -73,6 +73,7 @@ class Filmstrip(QWidget):
     flag_requested = pyqtSignal(list, object)
     paste_requested = pyqtSignal(list)
     set_settings_requested = pyqtSignal(list)
+    combine_requested = pyqtSignal(list)              # three photos picked to be combined into one colour picture (trichrome)
     crop_roll_requested = pyqtSignal()
     reset_crops_requested = pyqtSignal()
     undo_roll_requested = pyqtSignal()
@@ -441,6 +442,8 @@ class Filmstrip(QWidget):
         paste = menu.addAction(f"Paste Settings to {label}", lambda: self.paste_requested.emit(list(paths)))
         paste.setEnabled(bool(self._can_paste()))
         menu.addAction(f"Set Settings for {label}...", lambda: self.set_settings_requested.emit(list(paths)))
+        if n == 3:
+            menu.addAction("Combine into Colour (Trichrome)...", lambda: self.combine_requested.emit(list(paths)))
         menu.addSeparator()
         menu.addAction(f"Remove {label} from Workbench", lambda: self.remove_requested.emit(list(paths)))
         menu.addAction(f"Move {label} to Folder...", lambda: self.move_requested.emit(list(paths)))

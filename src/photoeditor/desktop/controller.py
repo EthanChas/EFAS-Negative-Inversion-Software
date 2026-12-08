@@ -8,7 +8,7 @@ import threading
 import cv2
 import numpy as np
 
-from PyQt6.QtCore import QCoreApplication, QObject, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QObject, QThread, QTimer, pyqtSignal
 
 from .. import __version__
 from ..features.aidust import logic as aidust
@@ -52,6 +52,7 @@ from ..features.metadata import store as metadata_store
 from ..features.metadata import suggest
 from ..features.metadata.models import MetadataConfig
 from ..features.metadata.roll import RollCard, compose
+from ..features.maps import store as map_store
 from ..features.negative import metering as metering_mod
 from ..features.pickbetter import logic as pick_better_logic
 from ..features.negative.logic import FILM_TYPE_LABELS, ProcessMode, detect_process_mode, point_from_pixel
@@ -74,7 +75,9 @@ from ..features.lenscorrect import logic as lens_logic
 from ..features.halation import logic as hal_logic
 from ..features.carrier import logic as carrier_logic
 from ..features.colorbalancergb import logic as cbr_logic
+from ..features.contrasteq import logic as ce_logic
 from ..features.diffuse import logic as dif_logic
+from ..features.gpu import contrasteq as gpu_contrasteq
 from ..features.gpu import diffuse as gpu_diffuse
 from ..features.toneequalizer import logic as teq_logic
 from ..features.lookpresets import module_builtin
@@ -134,7 +137,7 @@ from .session import AppState, HistoryEntry, entry_from_json, entry_to_json
 HISTORY_LIMIT = 400   # steps kept per photo (the first one and the newest)
 HISTORY_SLACK = 50    # so trimming happens once in a while, not on every edit
 from .workers import FlatFieldWorker, run_blocking
-from .densitometry_worker import LinearScanWorker
+from .densitometry_worker import LinearScanWorker, MeasureWorker
 from . import curve_engine
 
 
@@ -147,7 +150,17 @@ LOOK_FIELDS = (
     "contrast", "local_contrast", "print_snap", "print_toe", "print_toe_width", "print_shoulder", "print_shoulder_width", "lab_fade", "lab_glow", "lab_by_shadows", "lab_by_mids", "lab_by_highs", "lab_gm_shadows", "lab_gm_mids", "lab_gm_highs", "lab_response", "lab_response_amount", "vibrance", "mix_hue_red", "mix_sat_red", "mix_lum_red", "mix_hue_orange", "mix_sat_orange", "mix_lum_orange", "mix_hue_yellow", "mix_sat_yellow", "mix_lum_yellow", "mix_hue_green", "mix_sat_green", "mix_lum_green", "mix_hue_aqua", "mix_sat_aqua", "mix_lum_aqua", "mix_hue_blue", "mix_sat_blue", "mix_lum_blue", "mix_hue_purple", "mix_sat_purple", "mix_lum_purple", "mix_hue_magenta", "mix_sat_magenta", "mix_lum_magenta", "tone_hue_shadows", "tone_amt_shadows", "tone_hue_mids", "tone_amt_mids", "tone_hue_highs", "tone_amt_highs", "edge_holder", "edge_bleed", "edge_dodge", "edge_reach", "edge_mask", "edge_feather", "edge_mask_color", "edge_mask_meter", "ec_tint", "ec_warmth", "ec_light", "ec_size", "ec_shape", "hal_amount", "hal_radius", "hal_threshold", "hal_warmth", "carrier_width", "carrier_rough", "carrier_corner", "carrier_flare", "gs_amount", "gs_size", "gs_midtones", "vignette", "vignette_size", "border", "border_color", "sharpen_amount", "sharpen_radius", "sharpen_masking", "sharpen_method", "film_type", "invert_r", "invert_g",
     "invert_b", "chroma_denoise", "wm_film", "wm_texture", "wm_size", "wm_position", "wm_info", "wm_camera", "wm_lens",
 )
-LOOK_FIELDS = LOOK_FIELDS + dif_logic.KEYS + teq_logic.KEYS + cbr_logic.KEYS
+LOOK_FIELDS = LOOK_FIELDS + dif_logic.KEYS + teq_logic.KEYS + cbr_logic.KEYS + ce_logic.KEYS
+
+
+# What Ctrl+C / Ctrl+V (Copy Settings / Paste Settings) carry over and a look preset does not: as in darktable, the whole edit of the photo - its crop and turn, the conversion
+# (the metering: method, film base range, print settings) and which modules are switched off or added. Not copied, since they belong to one picture: the heal and clone strokes,
+# the excluded dust spots, the error marks and the metadata.
+COPY_EXTRA = (
+    "rotation_quarter_turns", "flip_h", "flip_v", "crop_rect", "fine_rotation", "distortion", "keystone_v", "keystone_h", "modules_off", "masks", "blends", "instances",
+    "lens_corr", "dust_auto", "dust_threshold", "dust_size", "scratch_lines", "scratch_sensitivity",
+)
+PASTE_FIELDS = LOOK_FIELDS + COPY_EXTRA
 
 
 LOOK_KEY = "__look__"   # where the look preset applied to a photo is kept among its module presets (a built-in one is "builtin:" and its name)
@@ -195,6 +208,7 @@ class AppController(QObject):
     flatfield_progress = pyqtSignal(int, int, str)
     flatfield_busy_changed = pyqtSignal(bool)
     hq_busy_changed = pyqtSignal(bool)
+    loupe_view_ready = pyqtSignal()      # the grain focuser's full-resolution render of the open photo has landed
     flag_changed = pyqtSignal(str, object)
     module_presets_changed = pyqtSignal(str)
     look_preset_changed = pyqtSignal()   # the whole-look preset applied to the open photo changed (applied, cleared)
@@ -258,6 +272,7 @@ class AppController(QObject):
         self._framed_linear = None
         self._measurement = None
         self._measure_key = None
+        self._measure_workers: set = set()      # the background measurements under way (MeasureWorker)
 
         self._opening = 0   # open_file calls in progress (it can be re-entered through the event loop it runs)
         self._renderer = Renderer()
@@ -288,6 +303,26 @@ class AppController(QObject):
         self._thread.rendered.connect(self._on_rendered)
         self._thread.failed.connect(self._on_render_failed)
         self._hq_busy = False
+        # The grain focuser's own full-resolution render (NegPy's "export view"): while the loupe is on and HQ is off, a second worker with its own Renderer renders the photo at
+        # its full size with the current edit, so the loupe can show real pixels 1:1 without HQ being switched on and without touching the picture on screen.
+        self._loupe_wanted = False
+        self._loupe_view: tuple | None = None            # (the render generation it was made for, the picture)
+        self._loupe_busy = False
+        self._loupe_renderer = Renderer()
+        self._loupe_thread = RenderThread(self._loupe_renderer, lambda gen: gen == self._gen)
+        self._loupe_thread.rendered.connect(self._on_loupe_rendered)
+        self._loupe_thread.failed.connect(self._on_loupe_failed)
+        self._loupe_timer = QTimer(self)
+        self._loupe_timer.setSingleShot(True)
+        self._loupe_timer.setInterval(400)
+        self._loupe_timer.timeout.connect(self._dispatch_loupe_view)
+        # HQ pre-warm: once the photo has been drawn and nothing has changed for a moment, the full-size render is run once in the background, on the focuser's own renderer, with nothing
+        # shown: it warms the machinery (the graphics card's pipelines, the memory the passes work in) and the focuser's caches, so the first full-size render after it is quicker.
+        self._prewarmed: tuple | None = None
+        self._prewarm_timer = QTimer(self)
+        self._prewarm_timer.setSingleShot(True)
+        self._prewarm_timer.setInterval(5000)
+        self._prewarm_timer.timeout.connect(self._prewarm_hq)
         app = QCoreApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self.shutdown)
@@ -332,6 +367,11 @@ class AppController(QObject):
         if self._fd_install is not None:
             self._fd_install.cancel()
             self._fd_install.wait(15000)
+        for w in list(self._measure_workers):
+            w.wait(15000)
+        self._loupe_timer.stop()
+        self._prewarm_timer.stop()
+        self._loupe_thread.stop()
         self._thread.stop()
 
     def open_folder(self, folder: str) -> None:
@@ -430,7 +470,7 @@ class AppController(QObject):
             setattr(self.state, key, float(saved.get(key, default)))
         for key, default in gs_logic.DEFAULTS.items():
             setattr(self.state, key, float(saved.get(key, default)))
-        for key, default in (*dif_logic.DEFAULTS.items(), *teq_logic.DEFAULTS.items(), *cbr_logic.DEFAULTS.items()):
+        for key, default in (*dif_logic.DEFAULTS.items(), *teq_logic.DEFAULTS.items(), *cbr_logic.DEFAULTS.items(), *ce_logic.DEFAULTS.items()):
             setattr(self.state, key, float(saved.get(key, default)))
         self.state.vignette = float(saved.get("vignette", 0.0))
         self.state.vignette_size = float(saved.get("vignette_size", 0.5))
@@ -664,6 +704,7 @@ class AppController(QObject):
         self._last_logged_carrier = self._carrier_values()
         self._last_logged_gs = self._gs_values()
         self._last_logged_dif = self._dif_values()
+        self._last_logged_ce = self._ce_values()
         self.state.teq_show_mask = False
         self._last_logged_teq = self._teq_values()
         self._last_logged_cbr = self._cbr_values()
@@ -784,6 +825,60 @@ class AppController(QObject):
                 self._set_hq_busy(True)
             self._submit(full=True, hq=True)
 
+    # ------------------------------------------------------------ the grain focuser's full-resolution render
+    def set_loupe_wanted(self, on: bool) -> None:
+        """The grain focuser was switched on or off: start (or drop) its full-resolution render of the open photo."""
+        self._loupe_wanted = bool(on)
+        if on:
+            self._schedule_loupe_view()
+        else:
+            self._loupe_timer.stop()
+            self._loupe_view = None
+
+    def loupe_view(self):
+        """The open photo rendered at its full size with the current edit, or None while that is still being made (or HQ is on: the picture on screen is then the full one)."""
+        view = self._loupe_view
+        return view[1] if view is not None and view[0] == self._gen else None
+
+    def loupe_pending(self) -> bool:
+        return self._loupe_wanted and not self.state.hq_enabled and self.loupe_view() is None and self.state.preview_rgb is not None
+
+    def _schedule_loupe_view(self) -> None:
+        """After a render: drop a full-size render the edit has moved past and start the timer for a new one (400 ms, as NegPy waits, so a drag does not start one each tick)."""
+        if not self._loupe_wanted or self.state.hq_enabled or self.state.preview_rgb is None:
+            return
+        if self._loupe_view is not None and self._loupe_view[0] != self._gen:
+            self._loupe_view = None
+            self.loupe_view_ready.emit()
+        if self._loupe_view is None:
+            self._loupe_timer.start()
+
+    def _dispatch_loupe_view(self) -> None:
+        s = self.state
+        if self._loupe_busy or not self._loupe_wanted or s.hq_enabled or s.preview_rgb is None or self._loupe_view is not None:
+            return
+        r, mine = self._renderer, self._loupe_renderer
+        mine.wide_mixing = r.wide_mixing
+        mine.ai_prob_lookup, mine.ir_dust_lookup, mine.film_dust_lookup, mine.roll_range_lookup = r.ai_prob_lookup, r.ir_dust_lookup, r.film_dust_lookup, r.roll_range_lookup
+        source = self.hq_source()
+        if source is None:
+            return
+        self._loupe_busy = True
+        self._loupe_thread.submit(RenderJob(gen=self._gen, params=EditParams.from_state(s), base=self._render_base(), hq=source, token=self._token(), full=True, live=None, hq_only=True, flatfield=self._ff))
+
+    def _on_loupe_rendered(self, out: RenderOutput) -> None:
+        self._loupe_busy = False
+        if not self._loupe_wanted:
+            return
+        if out.gen == self._gen:
+            self._loupe_view = (out.gen, out.image)
+            self.loupe_view_ready.emit()
+        else:
+            self._loupe_timer.start()           # the edit moved on while this one was made
+
+    def _on_loupe_failed(self, gen: int) -> None:
+        self._loupe_busy = False
+
     def _on_rendered(self, out: RenderOutput) -> None:
         if out.gen != self._gen:
             return
@@ -809,6 +904,26 @@ class AppController(QObject):
             self.image_adjusted.emit()
         else:
             self.image_preview_changed.emit()
+        if self._loupe_wanted:
+            self._schedule_loupe_view()
+        if out.full and out.kind == "base" and not s.hq_enabled:
+            self._prewarm_timer.start()       # (restarted by every finished edit: the warm-up waits for things to go quiet)
+
+    def _prewarm_hq(self) -> None:
+        """Runs the full-size render once in the background with nothing shown (see `_prewarm_timer`), for each photo once; not for the curve method, whose full-size positive is made on this thread."""
+        s = self.state
+        if s.preview_rgb is None or s.original_rgb is None or s.hq_enabled or self._hq_busy or not app_settings.get("hq_prewarm") or s.inversion_engine == "curve":
+            return
+        key = (s.image_path, id(s.original_rgb))
+        if self._prewarmed == key or s.original_rgb.shape[1] < 1.3 * s.preview_rgb.shape[1] or self._thread.is_busy() or self._loupe_busy:
+            return
+        self._prewarmed = key
+        # on the grain focuser's own worker and renderer, never the main one: a render holds its renderer's lock all the way through, and the window's own synchronous renders (switching
+        # photos, switching a module on or off) would stand waiting for it with the window frozen. (This warms that renderer: the focuser's full-size picture then comes sooner.)
+        self._loupe_thread.submit(RenderJob(
+            gen=self._gen, params=EditParams.from_state(s), base=self._render_base(), hq=s.original_rgb, token=self._token(), full=True, live=None,
+            flatfield=self._ff, warm=True,
+        ))
 
     def _set_hq_busy(self, busy: bool) -> None:
         if busy != self._hq_busy:
@@ -836,8 +951,14 @@ class AppController(QObject):
         gen = self._gen
         params = EditParams.from_state(self.state)
         base = self._render_base()
+        # the two heavy detail modules, when the card will not do them, would hold the window for seconds here: this pass leaves them out and the worker makes the picture with them right after
+        slow: dict = {}
+        if not ce_logic.is_neutral(self._ce_values()) and not gpu_contrasteq.usable(base.shape):
+            slow.update(ce_logic.DEFAULTS)
+        if not dif_logic.is_neutral(self._dif_values()) and not gpu_diffuse.usable(base.shape):
+            slow.update(dif_logic.DEFAULTS)
         image, pre_crop, stats, overlay = self._renderer.render(
-            base, params, self._token(), base.shape[1], None, want_stats=True, overlay=self._wants_overlay(),
+            base, dataclasses.replace(params, **slow) if slow else params, self._token(), base.shape[1], None, want_stats=True, overlay=self._wants_overlay(),
             flatfield=self._ff,
         )
         s = self.state
@@ -856,7 +977,13 @@ class AppController(QObject):
         s.luminance = stats["luminance"]
         s.exposure_label = stats["exposure_label"]
         s.readout = stats.get("readout")
-        if s.hq_enabled:
+        if self._loupe_wanted:
+            self._schedule_loupe_view()
+        if not s.hq_enabled:
+            self._prewarm_timer.start()
+        if slow:
+            self._settle()
+        elif s.hq_enabled:
             self._set_hq_busy(True)
             self._gen = gen
             self._thread.submit(
@@ -1077,6 +1204,10 @@ class AppController(QObject):
         if amount != self._last_logged_denoise:
             self._last_logged_denoise = amount
             self._log(f"Chroma denoise set to {amount:.2f}")
+
+    def negadoctor_values(self, fresh: bool = False) -> dict | None:
+        """The darktable method's negadoctor settings as the picture has them now (`fresh`: read off the picture again), as Metering fields; None before it has drawn one."""
+        return self._renderer.negadoctor_values(self.state.metering, fresh)
 
     def noritsu_suggestion(self, look: str) -> dict | None:
         """The Noritsu look's suggested settings for this photo in a look (balanced, punchy or soft), read from the scan it was last drawn from."""
@@ -1379,7 +1510,7 @@ class AppController(QObject):
     def effective_metadata(self) -> MetadataConfig:
         """What this photo's exports will carry: its own details with the Roll Card laid over them."""
         index, total = self.frame_position()
-        return compose(self.state.metadata, self.state.roll, index, total)
+        return map_store.with_saved_place(self._db, self.state.image_path or "", compose(self.state.metadata, self.state.roll, index, total))
 
     def _print_values(self) -> tuple[float, float, float, float, float]:
         s = self.state
@@ -1616,6 +1747,32 @@ class AppController(QObject):
             speeds = ", ".join(f"{n} {now[k]:+.2f}" for n, k in (("1st", "dif_first"), ("2nd", "dif_second"), ("3rd", "dif_third"), ("4th", "dif_fourth")) if now[k])
             self._log(f"Diffuse or sharpen: {int(now['dif_iterations'])} iterations, radius {now['dif_radius']:.0f} px" + (f", speeds {speeds}" if speeds else ""))
 
+    # ------------------------------------------------------------ Contrast Equalizer (darktable's)
+    def _ce_values(self) -> dict:
+        return {k: getattr(self.state, k) for k in ce_logic.KEYS}
+
+    def preview_contrast_eq(self, values: dict) -> None:
+        if self.state.preview_rgb is None:
+            return
+        for key in ce_logic.KEYS:
+            if key in values:
+                setattr(self.state, key, float(values[key]))
+        card = gpu_contrasteq.usable(self.state.preview_rgb.shape)
+        self._preview(LIVE_OTHER_METHODS | {ce_logic.LIVE} if card else LIVE_OTHER_METHODS)     # (on the processor a heavy module: the picture is made once the point is let go; the card follows the point)
+
+    def set_contrast_eq(self, values: dict) -> None:
+        """Contrast Equalizer: darktable's edge-avoiding wavelet module (it does nothing while both boost curves are flat and both threshold curves are at the bottom)."""
+        if self.state.preview_rgb is None:
+            return
+        for key in ce_logic.KEYS:
+            if key in values:
+                setattr(self.state, key, float(values[key]))
+        self._settle()
+        now = self._ce_values()
+        if now != self._last_logged_ce:
+            self._last_logged_ce = now
+            self._log("Contrast equalizer changed" + (f", mix {now['ce_mix']:.2f}" if abs(now["ce_mix"] - 1.0) > 1e-9 else ""))
+
     def _teq_values(self) -> dict:
         return {k: getattr(self.state, k) for k in teq_logic.KEYS}
 
@@ -1680,7 +1837,7 @@ class AppController(QObject):
         if s.preview_rgb is None:
             return None
         base = self._render_base()
-        params = dataclasses.replace(EditParams.from_state(s), **{k: 0.0 for k in teq_logic.BANDS}, **cbr_logic.DEFAULTS, **dif_logic.DEFAULTS)
+        params = dataclasses.replace(EditParams.from_state(s), **{k: 0.0 for k in teq_logic.BANDS}, **cbr_logic.DEFAULTS, **dif_logic.DEFAULTS, **ce_logic.DEFAULTS)
         _image, received, _stats, _overlay = self._renderer.render(base, params, self._token(), base.shape[1], None, want_stats=False, overlay=False, flatfield=self._ff)
         return teq_logic.mask_stats(received, self._teq_values())
 
@@ -3367,9 +3524,13 @@ class AppController(QObject):
     def hidden_keys(self) -> set[str]:
         return edit_store.hidden_keys(self._db)
 
-    def relocate_photo(self, old: str, new: str, thumbnail: bytes | None = None, plain: bytes | None = None) -> None:
+    def relocate_photo(self, old: str, new: str, thumbnail: bytes | None = None, plain: bytes | None = None, also_from: tuple[str, ...] = ()) -> None:
         """A photo file was moved (a hotstack's Finish Session filed it into a dated folder): everything saved for it follows it to the new path, the new folder is given the old folder's own
-        settings (its flat field and Roll Card) unless it has some, and the library index and the photo's thumbnails (the edited look and the plain one, read before the move: see photo_thumbnails) follow too."""
+        settings (its flat field and Roll Card) unless it has some, and the library index and the photo's thumbnails (the edited look and the plain one, read before the move: see photo_thumbnails) follow too.
+        `also_from` are other spellings of the old path that its records may be saved under (the same file spelled the way the Library spells it)."""
+        for other in also_from:
+            if other and other != old and other != new:
+                edit_store.move_photo_records(self._db, other, new)
         edit_store.move_photo_records(self._db, old, new)
         edit_store.copy_folder_records(self._db, edit_store.folder_key(old), edit_store.folder_key(new))
         if thumbnail:
@@ -3378,7 +3539,7 @@ class AppController(QObject):
             save_cached_thumbnail(thumbnail_cache_dir(), new, plain)
         index = LibraryIndex()
         try:
-            index.remove([old])
+            index.remove([old, *also_from])
             index.upsert([read_record(new)])
         finally:
             index.close()
@@ -3542,6 +3703,8 @@ class AppController(QObject):
             parts.append("local contrast")
         if not dif_logic.is_neutral(self._dif_values()):
             parts.append("diffuse or sharpen")
+        if not ce_logic.is_neutral(self._ce_values()):
+            parts.append("contrast equalizer")
         if not teq_logic.is_neutral(self._teq_values()):
             parts.append("tone equalizer")
         if not cbr_logic.is_neutral(self._cbr_values()):
@@ -3586,7 +3749,10 @@ class AppController(QObject):
             else:
                 self.state.crop_rect = transform_rect_rotate_left(self.state.crop_rect, w)
             self._last_logged_crop = self.state.crop_rect
-        self.state.rotation_quarter_turns = (self.state.rotation_quarter_turns + delta_quarter_turns) % 4
+        # The render turns the picture first and flips it after, so with exactly one flip on, turning the picture the way the user sees it
+        # means storing a quarter turn the other way (a mirror reverses a turn); with none or both flips it is the same turn.
+        stored = -delta_quarter_turns if self.state.flip_h != self.state.flip_v else delta_quarter_turns
+        self.state.rotation_quarter_turns = (self.state.rotation_quarter_turns + stored) % 4
         self._recompute_image()
         self.image_adjusted.emit()
         self._log("Rotated right" if delta_quarter_turns > 0 else "Rotated left")
@@ -3701,6 +3867,7 @@ class AppController(QObject):
             **{k: getattr(s, k) for k in dif_logic.KEYS},
             **{k: getattr(s, k) for k in teq_logic.KEYS},
             **{k: getattr(s, k) for k in cbr_logic.KEYS},
+            **{k: getattr(s, k) for k in ce_logic.KEYS},
             metering=s.metering,
             vignette=s.vignette,
             vignette_size=s.vignette_size,
@@ -3834,6 +4001,7 @@ class AppController(QObject):
             **self._dif_values(),
             **self._teq_values(),
             **self._cbr_values(),
+            **self._ce_values(),
             "vignette": s.vignette,
             "vignette_size": s.vignette_size,
             "border": s.border,
@@ -3914,7 +4082,7 @@ class AppController(QObject):
             setattr(self.state, key, default)
         for key, default in gs_logic.DEFAULTS.items():
             setattr(self.state, key, default)
-        for key, default in (*dif_logic.DEFAULTS.items(), *teq_logic.DEFAULTS.items(), *cbr_logic.DEFAULTS.items()):
+        for key, default in (*dif_logic.DEFAULTS.items(), *teq_logic.DEFAULTS.items(), *cbr_logic.DEFAULTS.items(), *ce_logic.DEFAULTS.items()):
             setattr(self.state, key, default)
         self.state.vignette, self.state.vignette_size, self.state.border, self.state.border_color = 0.0, 0.5, 0.0, "white"
         self.state.metering = Metering()
@@ -4115,7 +4283,7 @@ class AppController(QObject):
         self._last_logged_local = entry.local_contrast
         s.print_snap, s.print_toe, s.print_toe_width, s.print_shoulder, s.print_shoulder_width = (
             entry.print_snap, entry.print_toe, entry.print_toe_width, entry.print_shoulder, entry.print_shoulder_width)
-        for key in (*lab_look_logic.ALL_KEYS, *color_mix_logic.KEYS, *edge_logic.KEYS, *ec_logic.KEYS, *hal_logic.KEYS, *carrier_logic.KEYS, *gs_logic.KEYS, *dif_logic.KEYS, *teq_logic.KEYS, *cbr_logic.KEYS):
+        for key in (*lab_look_logic.ALL_KEYS, *color_mix_logic.KEYS, *edge_logic.KEYS, *ec_logic.KEYS, *hal_logic.KEYS, *carrier_logic.KEYS, *gs_logic.KEYS, *dif_logic.KEYS, *teq_logic.KEYS, *cbr_logic.KEYS, *ce_logic.KEYS):
             setattr(s, key, getattr(entry, key))
         self._last_logged_print = self._print_values()
         s.vignette, s.vignette_size, s.border, s.border_color = entry.vignette, entry.vignette_size, entry.border, entry.border_color
@@ -4177,12 +4345,13 @@ class AppController(QObject):
         self.notice.emit(f"Redid: {entry.description}")
 
     def copy_settings(self) -> bool:
-        """Remember this photo's look (tone, color, film type, sharpening, watermark) so it can be pasted onto others."""
+        """Remember this photo's whole edit (tone, colour, conversion, crop and turn, modules switched off or added; not its heal and clone strokes or metadata) so it can be pasted onto others."""
         if self.state.image_path is None:
             return False
         state = self._edit_state_dict()
-        self._copied_look = copy.deepcopy({k: state[k] for k in LOOK_FIELDS})
+        self._copied_look = copy.deepcopy({k: state[k] for k in PASTE_FIELDS if k in state})
         self._copied_look["marks"] = copy.deepcopy(state["marks"])
+        self._copied_look["metering"] = copy.deepcopy(state["metering"])
         self.notice.emit(f"Copied settings from {os.path.basename(self.state.image_path)}")
         return True
 
@@ -4204,6 +4373,9 @@ class AppController(QObject):
         if not clean and meter is None:
             return False
         marks = clean.pop("marks", None)
+        clean.pop("metering", None)
+        if not self._crop_fits(clean.get("crop_rect")):
+            clean.pop("crop_rect", None)         # a crop copied from a bigger picture would reach outside this one: this photo keeps its own
         for key, value in clean.items():
             setattr(self.state, key, value)
         if marks is not None:
@@ -4215,6 +4387,20 @@ class AppController(QObject):
         self._finish_restore()
         return True
 
+    def _crop_fits(self, crop) -> bool:
+        """Whether a copied crop lies inside the open photo (a crop is in the photo's own pixels). True when there is none, or when the size is not known."""
+        if not crop:
+            return True
+        try:
+            x0, y0, x1, y1 = (int(v) for v in crop)
+            picture = self.state.original_rgb if self.state.original_rgb is not None else self.state.image_rgb
+            if picture is None:
+                return True
+            h, w = picture.shape[:2]
+            return 0 <= x0 < x1 <= w and 0 <= y0 < y1 <= h
+        except (TypeError, ValueError):
+            return False
+
     def preview_look(self, look: dict) -> np.ndarray | None:
         """The open photo as it would look with this look on it - the picture only: nothing is applied, no history step is made and the editor's state is
         untouched. None when no photo is open or the look holds nothing usable."""
@@ -4223,6 +4409,7 @@ class AppController(QObject):
             return None
         changes = self._clean_look(look)
         meter = Metering.from_dict(look["metering"]) if isinstance(look.get("metering"), dict) else None
+        changes.pop("metering", None)
         marks = changes.pop("marks", None)
         if marks is not None:
             changes["marks"] = Marks.from_dict(marks)
@@ -4248,7 +4435,7 @@ class AppController(QObject):
 
     def _clean_look(self, look: dict) -> dict:
         clean: dict = {}
-        for key in LOOK_FIELDS:
+        for key in PASTE_FIELDS:
             if key not in look:
                 continue
             value, current = look[key], getattr(self.state, key, None)
@@ -4892,8 +5079,10 @@ class AppController(QObject):
         from .export_worker import default_edit_state
 
         saved = edit_store.load_edit_state(self._db, path) or default_edit_state(True)
-        self._copied_look = copy.deepcopy({k: saved[k] for k in LOOK_FIELDS if k in saved})
+        self._copied_look = copy.deepcopy({k: saved[k] for k in PASTE_FIELDS if k in saved})
         self._copied_look["marks"] = copy.deepcopy(saved.get("marks", {}))
+        if isinstance(saved.get("metering"), dict):
+            self._copied_look["metering"] = copy.deepcopy(saved["metering"])
         self.notice.emit(f"Copied settings from {os.path.basename(path)}")
         return True
 
@@ -4915,21 +5104,26 @@ class AppController(QObject):
             return 0
         from .export_worker import default_edit_state
 
+        raw_meter = look.get("metering") if isinstance(look.get("metering"), dict) else None
         look = self._clean_look(look)
-        if not look:
+        if not look and raw_meter is None:
             return 0
         done = 0
         by_folder: dict[str, list] = {}
         for path in paths:
             if path == self.state.image_path:
-                done += 1 if self.apply_look(look, label) else 0
+                done += 1 if self.apply_look({**look, **({"metering": raw_meter} if raw_meter is not None else {})}, label) else 0
                 continue
             saved = edit_store.load_edit_state(self._db, path)
             if saved is None:
                 saved = default_edit_state(look.get("negative_inverted", True))
                 saved["metadata"] = {}
             state = {**saved, **copy.deepcopy(look)}
-            by_folder.setdefault(os.path.dirname(path), []).append(roll_undo.fields_op(path, {k: saved.get(k) for k in look}, {k: state.get(k) for k in look}))
+            if raw_meter is not None:        # the conversion comes over; the sampled rectangle and how the scan was encoded are each photo's own
+                own = saved.get("metering") if isinstance(saved.get("metering"), dict) else {}
+                state["metering"] = {**copy.deepcopy(raw_meter), **{k: own[k] for k in ("rect", "transfer") if k in own}}
+            fields = [*look, "metering"] if raw_meter is not None else list(look)
+            by_folder.setdefault(os.path.dirname(path), []).append(roll_undo.fields_op(path, {k: saved.get(k) for k in fields}, {k: state.get(k) for k in fields}))
             edit_store.save_edit_state(self._db, path, state)
             if state["crop_rect"] is None:
                 xmp.write_sidecar(path, state, (1, 1))
@@ -4944,7 +5138,8 @@ class AppController(QObject):
     def paste_settings_to_folder(self, look: dict | None = None, label: str = "Pasted settings", preset_tag: str | None = None) -> int:
         """Apply a look (the copied one unless given) to every photo in the open photo's folder: the open one live, the others straight
         into their saved edits (their crops, rotation and retouching are kept). Returns how many photos changed."""
-        look = self._copied_look if look is None else look
+        if look is None and self._copied_look is not None:     # onto a whole folder only the look goes: each photo keeps its own crop, turn, modules and conversion
+            look = {k: v for k, v in self._copied_look.items() if k not in COPY_EXTRA and k != "metering"}
         if look is None or self.state.image_path is None:
             return 0
         from .export_worker import default_edit_state
@@ -5127,7 +5322,7 @@ class AppController(QObject):
             self.measurement_changed.emit()
             return
         if self.linear_ready():
-            self._refresh_measurement()
+            self._refresh_measurement(background=True)
             return
         if self._linear_worker is not None and self._linear_worker.isRunning():
             return
@@ -5138,7 +5333,7 @@ class AppController(QObject):
         self._linear_threads.add(worker)
         worker.finished.connect(lambda w=worker: self._linear_threads.discard(w))
         self._linear_worker = worker
-        worker.start()
+        worker.start(QThread.Priority.LowPriority)      # (the window's own work goes first; the picture is not waiting for this scan)
 
     def _on_linear_done(self, path: str, scan) -> None:
         self._linear_worker = None
@@ -5147,7 +5342,7 @@ class AppController(QObject):
             return
         self._linear = (path, scan)
         self._framed_linear = None
-        self._refresh_measurement()
+        self._refresh_measurement(background=True)
 
     def _on_linear_failed(self, path: str, message: str) -> None:
         self._linear_worker = None
@@ -5274,14 +5469,22 @@ class AppController(QObject):
     def current_measurement(self):
         return self._measurement
 
-    def _refresh_measurement(self) -> None:
+    def _measurement_key(self):
+        """What the measurement depends on (None while the linear scan is not ready)."""
+        if not self.linear_ready():
+            return None
+        s = self.state
+        return (self._linear[0], self._geometry_key(), s.crop_rect, s.metering.rect, s.metering.buffer, s.linear_base, s.linear_clear,
+                self._linear[1].info.encoding)
+
+    def _refresh_measurement(self, background: bool = False) -> None:
+        """Measure the open photo's linear scan. With `background` the work is done on a thread of its own and measurement_changed fires when it is ready (the window does not wait for it)."""
         if not self.linear_ready():
             self.measurement_changed.emit()
             return
         framed = self.framed_linear()
         s = self.state
-        key = (self._linear[0], self._geometry_key(), s.crop_rect, s.metering.rect, s.metering.buffer, s.linear_base, s.linear_clear,
-               self._linear[1].info.encoding)
+        key = self._measurement_key()
         if key == self._measure_key and self._measurement is not None:
             self.measurement_changed.emit()
             return
@@ -5289,6 +5492,14 @@ class AppController(QObject):
         info = self._linear[1].info
         base = dens_base.from_reference(*s.linear_base) if s.linear_base else None
         clear = s.linear_clear[0] if s.linear_clear else None
+        if background:
+            worker = MeasureWorker(key, framed[y1:y2, x1:x2], info, base, clear)
+            worker.done.connect(self._on_measured)
+            worker.failed.connect(self._on_measure_failed)
+            self._measure_workers.add(worker)
+            worker.finished.connect(lambda w=worker: self._measure_workers.discard(w))
+            worker.start(QThread.Priority.LowPriority)       # (nobody waits for it: the window's own work goes first)
+            return
         try:
             self._measurement = dens_analysis.analyse(framed[y1:y2, x1:x2], info, base, clear)
         except Exception as exc:
@@ -5296,6 +5507,23 @@ class AppController(QObject):
             self._linear_error = f"Measurement failed: {exc}"
         self._measure_key = key
         self.measurement_changed.emit()
+
+    def _on_measured(self, key, measurement) -> None:
+        """A background measurement finished: it is used if the photo and the measured region are still the same, else it is thrown away and the current one is measured."""
+        if key != self._measurement_key():
+            if self.linear_ready():
+                self._refresh_measurement(background=True)
+            return
+        self._measurement = measurement
+        self._measure_key = key
+        self.measurement_changed.emit()
+
+    def _on_measure_failed(self, key, message: str) -> None:
+        if key == self._measurement_key():
+            self._measurement = None
+            self._linear_error = f"Measurement failed: {message}"
+            self._measure_key = key
+            self.measurement_changed.emit()
 
     def profile_store(self) -> fpmod.ProfileStore:
         store = fpmod.ProfileStore(fpmod.profiles_dir(app_data_dir()))
@@ -5433,7 +5661,7 @@ class AppController(QObject):
             EditParams.from_state(s),
             exposure_ev=0.0, tone_curve_points=tuple(tuple(p) for p in DEFAULT_POINTS), tone_curve_red=tuple(DEFAULT_POINTS), tone_curve_green=tuple(DEFAULT_POINTS), tone_curve_blue=tuple(DEFAULT_POINTS), saturation=0.0, temperature=0.0, tint=0.0, shadows=0.0,
             highlights=0.0, sharpen_amount=0.0, dust_auto=False, scratch_lines=(), heal_strokes=(), clone_strokes=(), ai_dust=False, contrast=0.0,
-            chroma_denoise=0.0, local_contrast=0.0, print_snap=0.0, print_toe=0.0, print_shoulder=0.0, **lab_look_logic.ALL_DEFAULTS, **color_mix_logic.DEFAULTS, **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **gs_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, vignette=0.0, border=0.0, wm_film="off", wm_info=False, crop_rect=None,
+            chroma_denoise=0.0, local_contrast=0.0, print_snap=0.0, print_toe=0.0, print_shoulder=0.0, **lab_look_logic.ALL_DEFAULTS, **color_mix_logic.DEFAULTS, **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **gs_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS, vignette=0.0, border=0.0, wm_film="off", wm_info=False, crop_rect=None,
             rotation_quarter_turns=0, flip_h=False, flip_v=False, fine_rotation=0.0, distortion=0.0, keystone_v=0.0, keystone_h=0.0,
         )
         scanned = self._negative_base()
@@ -5712,7 +5940,7 @@ class AppController(QObject):
         params = dataclasses.replace(
             EditParams.from_state(s), crop_rect=None, rotation_quarter_turns=0, flip_h=False, flip_v=False, fine_rotation=0.0, distortion=0.0, keystone_v=0.0, keystone_h=0.0,
             dust_auto=False, scratch_lines=(), heal_strokes=(), clone_strokes=(), ai_dust=False, vignette=0.0, border=0.0, wm_film="off", wm_info=False, marks=Marks(), scan_width=0,
-            **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS,
+            **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS,
         )
         params = dataclasses.replace(params, metering=dataclasses.replace(params.metering, rect=None))   # (the patch is its own picture: the film base is read from it)
         off = dataclasses.replace(params, sharpen_amount=0.0, chroma_denoise=0.0, local_contrast=0.0, gs_amount=0.0)
@@ -5744,7 +5972,7 @@ class AppController(QObject):
             exposure_ev=0.0, tone_curve_points=tuple(tuple(p) for p in DEFAULT_POINTS), tone_curve_red=tuple(DEFAULT_POINTS), tone_curve_green=tuple(DEFAULT_POINTS), tone_curve_blue=tuple(DEFAULT_POINTS),
             saturation=0.0, temperature=0.0, tint=0.0, shadows=0.0, highlights=0.0, sharpen_amount=0.0,
             dust_auto=False, scratch_lines=(), heal_strokes=(), clone_strokes=(), ai_dust=False, contrast=0.0, chroma_denoise=0.0, local_contrast=0.0,
-            print_snap=0.0, print_toe=0.0, print_shoulder=0.0, **lab_look_logic.ALL_DEFAULTS, **color_mix_logic.DEFAULTS, **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **gs_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS,
+            print_snap=0.0, print_toe=0.0, print_shoulder=0.0, **lab_look_logic.ALL_DEFAULTS, **color_mix_logic.DEFAULTS, **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **gs_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS,
             vignette=0.0, border=0.0 if not keep_frame else EditParams.from_state(self.state).border,
             wm_film="off", wm_info=False,
         )

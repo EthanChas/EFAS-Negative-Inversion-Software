@@ -4,6 +4,7 @@ import json
 import os
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from ..safefile import replace_file
 
 NS_X = "adobe:ns:meta/"
 NS_RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -181,7 +182,7 @@ def write_sidecar(image_path: str, state: dict, frame_size: tuple[int, int]) -> 
     try:
         ET.indent(root)
         ET.ElementTree(root).write(tmp, encoding="utf-8", xml_declaration=True)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except OSError:
         return False
     return True
@@ -312,7 +313,7 @@ def write_flag(image_path: str, flag: str | None) -> bool:
     try:
         ET.indent(root)
         ET.ElementTree(root).write(tmp, encoding="utf-8", xml_declaration=True)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except OSError:
         return False
     return True
@@ -347,7 +348,7 @@ def write_rating(image_path: str, stars: int) -> bool:
     try:
         ET.indent(root)
         ET.ElementTree(root).write(tmp, encoding="utf-8", xml_declaration=True)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except OSError:
         return False
     return True
@@ -388,7 +389,7 @@ def write_tags(image_path: str, tags: list[str]) -> bool:
     try:
         ET.indent(root)
         ET.ElementTree(root).write(tmp, encoding="utf-8", xml_declaration=True)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except OSError:
         return False
     return True

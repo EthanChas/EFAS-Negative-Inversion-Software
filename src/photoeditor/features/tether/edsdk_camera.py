@@ -74,6 +74,10 @@ class EdsdkCamera:
         self._caps = Capabilities()
         self._handler = None            # kept alive for as long as the SDK may call it
         self._announced: list[int] = []   # files the camera has announced and we have not fetched
+        self._zoom, self._zoom_hw = 1, 1          # the zoom asked for, and what the camera itself is set to (a body that cannot do 10x is held at 5x and EFAS enlarges the rest)
+        self._zoom_soft: bool | None = None       # at 10x: True when EFAS enlarges the middle of the camera's 5x picture, False when the camera really did 10x, None until a frame has said
+        self._zoom_centre = (0.5, 0.5)            # the middle of what was asked for, fractions of the whole picture
+        self._coords: tuple[int, int] | None = None
 
     # ------------------------------------------------------------ public
     @property
@@ -123,28 +127,133 @@ class EdsdkCamera:
             raise TetherError("This lens cannot be focused from the computer. " + self._caps.note("focus_drive"))
         self._submit(lambda: self._drive_lens(direction, size, steps), "focus")
 
-    def set_zoom(self, level: int, center: tuple[float, float] | None = None) -> None:
+    def set_zoom(self, level: int, center: tuple[float, float] | None = None) -> str:
+        """Zoom the camera's live picture (1, 5 or 10 times). Returns a sentence about how it was done when there is something worth saying, else ''."""
         if int(level) not in api.EVF_ZOOMS:
             raise ValueError(f"level is one of {', '.join(str(z) for z in api.EVF_ZOOMS)}, not {level!r}")
         self._require_open()
-        self._submit(lambda: self._zoom_to(int(level), center), "zoom the live picture")
+        return self._submit(lambda: self._zoom_to(int(level), center), "zoom the live picture") or ""
 
-    def _zoom_to(self, level: int, center: tuple[float, float] | None) -> None:
-        """Ask the camera for the zoom and say plainly what it answers: a body that will not zoom just now (it is not in live view, say) sends a refusal worth showing."""
+    def _zoom_to(self, level: int, center: tuple[float, float] | None) -> str:
+        """Ask the camera for the zoom and say plainly what it answers: a body that will not zoom just now (it is not in live view, say) sends a refusal worth showing.
+
+        Many Canon bodies take Evf_Zoom = 10 without complaint and go on sending the 5x picture (Stack Overflow has it for the 600D, 6D and 5D IV), with Evf_ZoomRect and Evf_ImagePosition
+        saying where the real 10x part lies in it. When the camera does that, EFAS enlarges that part itself (see _soft_ten)."""
+        note = ""
+        if level != self._zoom:
+            self._zoom_soft = None if level == 10 else False      # (a move at the same zoom keeps what was found out about this body)
+            self._zoom_centre = (0.5, 0.5)
+        if center is not None:
+            self._zoom_centre = (float(center[0]), float(center[1]))
         if self._read_number(api.PROP_EVF_ZOOM) != level:    # (writing the zoom it already has can put the frame back in the middle, so a move alone does not)
-            self._write_number(api.PROP_EVF_ZOOM, level, "Evf_Zoom")
+            try:
+                self._write_number(api.PROP_EVF_ZOOM, level, "Evf_Zoom")
+                self._zoom_hw = level
+            except EdsError:
+                if level != 10:
+                    raise
+                self._write_number(api.PROP_EVF_ZOOM, 5, "Evf_Zoom")      # a body that refuses 10x outright: hold it at 5x, which it does
+                self._zoom_hw, self._zoom_soft = 5, True
+            self._wait_for(lambda: self._read_number(api.PROP_EVF_ZOOM) == self._zoom_hw, 0.8)
+        else:
+            self._zoom_hw = level
+        self._zoom = level
+        if level == 10:
+            self._wait_for(lambda: self._zoom_soft is not None, 1.5)      # (the first zoomed pictures say which way this body does 10x)
+            if self._zoom_soft is None:
+                self._zoom_soft = True      # nothing to read it from: the common case, so the middle of the camera's picture is enlarged
+                note = "EFAS could not read where the camera's 10x picture lies, so it assumes the camera sends its 5x picture and enlarges the middle of it."
+            elif self._zoom_soft:
+                note = "This camera sends its 5x picture for 10x, so EFAS enlarges the right part of it to give the 10x view (no more detail than at 5x)."
         if level > 1 and center is not None:
-            self._move_zoom_frame(level, center)
+            note = self._move_zoom_frame(self._zoom_hw, self._zoom_centre) or note
+        return note
 
-    def _move_zoom_frame(self, level: int, center: tuple[float, float]) -> None:
-        """Put the zoom frame (a fifth or a tenth of the picture) on `center`, fractions of the picture. TetherError, saying what the camera answered, when it cannot."""
+    def _wait_for(self, until, seconds: float) -> bool:
+        """Wait (pumping, and pulling live pictures) up to `seconds` for `until()`; True when it held."""
+        return self._wait(seconds, until)
+
+    def _coordinate_system(self) -> tuple[int, int] | None:
+        if self._coords is None:
+            size = api.Size()
+            code = self._dll.EdsGetPropertyData(self._camera, api.PROP_EVF_COORDINATE_SYSTEM, 0, ctypes.sizeof(size), byref(size))
+            if code == EDS_ERR_OK and size.width > 0 and size.height > 0:
+                self._coords = (size.width, size.height)
+        return self._coords
+
+    def _read_struct(self, prop: int, struct, *refs):
+        """A structure property, from the first of `refs` (the live picture's own, then the camera) that gives it; None when none does."""
+        for ref in refs:
+            if ref is None:
+                continue
+            code = self._dll.EdsGetPropertyData(ref, prop, 0, ctypes.sizeof(struct), byref(struct))
+            if code == EDS_ERR_OK:
+                return struct
+        return None
+
+    def _move_zoom_frame(self, level: int, center: tuple[float, float]) -> str:
+        """Put the zoom frame (a fifth or a tenth of the picture) on `center`, fractions of the picture. TetherError, saying what the camera answered, when it cannot. Returns a note when the
+        camera took the move but did not make it."""
         size = api.Size()
         code = self._dll.EdsGetPropertyData(self._camera, api.PROP_EVF_COORDINATE_SYSTEM, 0, ctypes.sizeof(size), byref(size))
         if code != EDS_ERR_OK or size.width <= 0 or size.height <= 0:
             raise TetherError(f"This camera did not tell EFAS the size of its live picture (Evf_CoordinateSystem: {name_of(code)}), so its zoom frame cannot be moved from here.")
+        self._coords = (size.width, size.height)
         frame_w, frame_h = size.width / level, size.height / level
+        rect = self._read_struct(api.PROP_EVF_ZOOM_RECT, api.Rect(), self._camera)       # the frame's real size, when the camera says it (the move has to keep all of it inside)
+        if rect is not None and 0.7 * frame_w <= rect.width <= 1.3 * frame_w and 0.7 * frame_h <= rect.height <= 1.3 * frame_h:
+            frame_w, frame_h = float(rect.width), float(rect.height)
         point = api.Point(int(min(max(center[0] * size.width - frame_w / 2, 0), size.width - frame_w)), int(min(max(center[1] * size.height - frame_h / 2, 0), size.height - frame_h)))
         check("EdsSetPropertyData(Evf_ZoomPosition)", self._retry_busy(lambda: self._dll.EdsSetPropertyData(self._camera, api.PROP_EVF_ZOOM_POSITION, 0, ctypes.sizeof(point), byref(point))))
+        tolerance_x, tolerance_y = max(40, 0.05 * size.width), max(40, 0.05 * size.height)
+
+        def arrived() -> bool:
+            now = self._read_struct(api.PROP_EVF_ZOOM_POSITION, api.Point(), self._camera)
+            return now is None or (abs(now.x - point.x) <= tolerance_x and abs(now.y - point.y) <= tolerance_y)    # (a camera that does not say where it is gets the benefit of the doubt)
+
+        if not self._wait_for(arrived, 0.6):
+            now = self._read_struct(api.PROP_EVF_ZOOM_POSITION, api.Point(), self._camera)
+            return f"The camera accepted the move but its zoom frame is at {now.x},{now.y}, not {point.x},{point.y} (Evf_ZoomPosition): this body may only move it in some modes." if now is not None else ""
+        return ""
+
+    def _soft_ten(self, data: bytes, evf) -> bytes:
+        """The camera's picture at "10x" when it is really its 5x picture: cut out the part the camera calls its zoom frame, and enlarge it to the picture's size. Decides, from the first
+        pictures, whether this body does 10x itself (then nothing is done)."""
+        cs = self._coordinate_system()
+        zr = self._read_struct(api.PROP_EVF_ZOOM_RECT, api.Rect(), evf, self._camera)
+        ip = self._read_struct(api.PROP_EVF_IMAGE_POSITION, api.Point(), evf, self._camera)
+        window = None       # (left, top, width, height) of the part to keep, fractions of the picture the camera sent
+        if cs is not None and zr is not None and ip is not None and zr.width > 0 and zr.height > 0:
+            if self._zoom_soft is not True:
+                if abs(zr.width * 5 - cs[0]) <= 0.3 * cs[0]:      # the camera itself says it is at 5x: it did not take 10x
+                    self._zoom_soft, self._zoom_hw = True, 5
+                elif abs(zr.width * 10 - cs[0]) <= 0.3 * cs[0]:
+                    self._zoom_soft = (ip.x, ip.y) != (zr.x, zr.y)      # a picture that starts where the frame starts is already the 10x one
+            if self._zoom_soft:
+                cover_w, cover_h = cs[0] / 5, cs[1] / 5      # what the camera's bigger picture covers
+                left, top, width, height = (zr.x - ip.x) / cover_w, (zr.y - ip.y) / cover_h, zr.width / cover_w, zr.height / cover_h
+                if 0.35 <= width <= 0.65 and 0.35 <= height <= 0.65 and -0.02 <= left and left + width <= 1.02 and -0.02 <= top and top + height <= 1.02:
+                    window = (max(left, 0.0), max(top, 0.0), width, height)
+        elif self._zoom_soft is None and (cs is None or zr is None):
+            return data
+        if not self._zoom_soft:
+            return data
+        if window is None:      # no usable numbers: the camera put its 5x frame as near the asked-for middle as it could, and the 10x part is half of it
+            cx, cy = self._zoom_centre
+            frame_left, frame_top = min(max(cx - 0.1, 0.0), 0.8), min(max(cy - 0.1, 0.0), 0.8)
+            window = (min(max((cx - 0.05 - frame_left) / 0.2, 0.0), 0.5), min(max((cy - 0.05 - frame_top) / 0.2, 0.0), 0.5), 0.5, 0.5)
+        import cv2
+        import numpy as np
+
+        picture = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if picture is None:
+            return data
+        h, w = picture.shape[:2]
+        x0, y0 = int(round(window[0] * w)), int(round(window[1] * h))
+        x1, y1 = min(w, max(x0 + 2, int(round((window[0] + window[2]) * w)))), min(h, max(y0 + 2, int(round((window[1] + window[3]) * h))))
+        part = cv2.resize(picture[y0:y1, x0:x1], (w, h), interpolation=cv2.INTER_CUBIC)
+        ok, out = cv2.imencode(".jpg", part, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        return out.tobytes() if ok else data
 
     def exposure(self) -> ex.ExposureState | None:
         if self._thread is None or not self._thread.is_alive():
@@ -376,6 +485,11 @@ class EdsdkCamera:
                 if not pointer.value or not length.value:
                     return False
                 data = ctypes.string_at(pointer, length.value)
+                if self._zoom == 10 and self._zoom_soft is not False:
+                    try:
+                        data = self._soft_ten(data, evf)
+                    except Exception:      # the picture as the camera sent it is better than none
+                        log.exception("Could not enlarge the camera's 5x picture to 10x")
             finally:
                 dll.EdsRelease(evf)
         finally:

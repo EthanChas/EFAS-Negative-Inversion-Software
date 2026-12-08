@@ -9,6 +9,7 @@ from typing import Optional
 from PIL import Image, ImageDraw, ImageFont
 
 from ..metadata.roll import RollCard
+from ..safefile import replace_file, safe_unlink
 
 PAGE_SIZES = {"Letter": (8.5, 11.0), "A4": (8.27, 11.69)}
 MIN_COLUMNS, MAX_COLUMNS = 2, 10
@@ -191,7 +192,7 @@ def save_pdf(pages: list[Image.Image], path: str, dpi: int = DEFAULT_DPI) -> Non
     tmp = path + ".part"
     try:
         pages[0].save(tmp, "PDF", resolution=float(dpi), save_all=True, append_images=pages[1:])
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     finally:
         if os.path.exists(tmp):
-            os.remove(tmp)
+            safe_unlink(tmp)

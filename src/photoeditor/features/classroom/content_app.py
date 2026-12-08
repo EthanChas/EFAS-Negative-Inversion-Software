@@ -283,7 +283,7 @@ Individual modules can keep **their own presets** too, saved sets of just that m
 
 ## Copy and paste
 
-`Ctrl+Shift+C` copies the open photo's settings and `Ctrl+Shift+V` pastes them onto another. In the Workbench you can paste onto **many selected photos at once**, which is the quickest way to give a whole roll the same look: perfect one frame, copy it, select the rest and paste. Copy and paste carry the same things a preset does, and leave the crop, rotation and repairs alone.
+`Ctrl+C` copies the open photo's settings and `Ctrl+V` pastes them onto another, as in darktable (`Ctrl+Shift+C` and `Ctrl+Shift+V` do the same). In the Workbench they copy from the one selected photo and paste onto every selected one. In the Workbench you can paste onto **many selected photos at once**, which is the quickest way to give a whole roll the same look: perfect one frame, copy it, select the rest and paste. Copy and paste carry the whole edit as darktable's do: the tone and colour, the conversion (method and print settings), the crop, rotation and flip, and which modules are switched off or added. They leave out what belongs to one picture only: the heal and clone strokes, excluded dust spots and the metadata. A crop that would reach outside the other photo is skipped (its own stays). **Paste Settings to Whole Folder** is different: it carries only the look, as a preset does, and leaves each photo's crop, rotation and conversion alone.
 
 TIP: Even after pasting, each frame deserves a glance. Exposure varies from frame to frame, so the paste is a good starting point, not the finish.
 """, keywords=("preset", "look", "copy", "paste", "batch", "film stock", "apply", "roll", "hover preview", "built-in", "darkslide"), module="Presets", see=("order-of-operations", "versions-lesson")),
@@ -379,6 +379,8 @@ The **film base** is the same film on every frame, so **Find Film Base for the W
 **File > Check Roll Consistency...** reads the RAW scans in the folder and finds frames whose film base reads brighter, darker or tinted compared with the rest, meaning the light, the exposure or the white balance changed during the scan. Each is listed with how far it differs (in stops) and why. Nothing is changed; its dialog can then offer to **Even Out Roll**, with a confirmation, to bring the frames together.
 
 **File > Merge Scans...** combines an exposure bracket, or red-, green- and blue-lit scans, of one frame into one measured 16-bit scan, for scans where a single exposure cannot hold the whole range (see [[advanced-mode]]).
+
+**File > Combine Photos into Colour (Trichrome)...** (also in the right-click menu when exactly three photos are selected in the filmstrip) turns three black-and-white photos of one scene, taken or scanned through a red, a green and a blue filter, into one colour picture: each photo, as you have edited it here, supplies one colour channel. The frames are lined up (a filter change moves the camera a little), the edges that lining up leaves empty are trimmed, and the result is a new 16-bit TIFF that opens in the editor. Give the three the same crop and turn, or none; the colour balance is yours to set afterwards, or tick the balance option to start from a neutral average.
 
 ## One look for the whole roll
 

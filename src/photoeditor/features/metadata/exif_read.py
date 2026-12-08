@@ -93,8 +93,6 @@ class ScanExif:
     iso: Optional[int] = None
     exposure: str = ""
     datetime_original: str = ""
-    gps_latitude: Optional[float] = None
-    gps_longitude: Optional[float] = None
 
     def has_any(self) -> bool:
         return bool(
@@ -107,7 +105,6 @@ class ScanExif:
             or self.iso is not None
             or self.exposure
             or self.datetime_original
-            or self.gps_latitude is not None
         )
 
 
@@ -124,8 +121,8 @@ _SCAN_RESIDUAL_EXIF_TAGS = frozenset(
 
 
 def strip_scan_gps(exif_dict: dict) -> None:
-    """Drop the source GPS block whole: a picked location must not keep the scan's altitude,
-    timestamp or heading beside its own coordinates."""
+    """Drop the source GPS block whole: a digital camera records where the scan was made, not where the frame was shot, so it never goes into an export (and a picked
+    location must not keep the scan's altitude, timestamp or heading beside its own coordinates)."""
     if isinstance(exif_dict.get("GPS"), dict):
         exif_dict["GPS"] = {}
 
@@ -156,7 +153,6 @@ def extract_scan_from_exif(source_exif: dict | None) -> ScanExif:
 
     zeroth = source_exif.get("0th", {}) or {}
     exif_tags = source_exif.get("Exif", {}) or {}
-    gps_tags = source_exif.get("GPS", {}) or {}
 
     iso_raw = exif_tags.get(piexif.ExifIFD.ISOSpeedRatings)
     iso: Optional[int] = None
@@ -175,6 +171,4 @@ def extract_scan_from_exif(source_exif: dict | None) -> ScanExif:
         iso=iso,
         exposure=format_exposure(exif_tags),
         datetime_original=format_exif_datetime(exif_tags.get(piexif.ExifIFD.DateTimeOriginal) or zeroth.get(piexif.ImageIFD.DateTime, "")),
-        gps_latitude=gps_decimal(gps_tags.get(piexif.GPSIFD.GPSLatitude), gps_tags.get(piexif.GPSIFD.GPSLatitudeRef)),
-        gps_longitude=gps_decimal(gps_tags.get(piexif.GPSIFD.GPSLongitude), gps_tags.get(piexif.GPSIFD.GPSLongitudeRef)),
     )

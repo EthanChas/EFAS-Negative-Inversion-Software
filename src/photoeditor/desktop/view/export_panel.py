@@ -74,7 +74,8 @@ class ExportPanel(CollapsiblePanel):
                 "(e.g. JPEG and TIFF). Click a preset's name to edit its format, quality and size; "
                 "changes save automatically. New / Rename / Delete manage the list.\n\n"
                 "Files keep the original photo's name by default. Add a Suffix to a preset or turn on "
-                "'Folder per preset' to keep presets that share a format apart.\n\n"
+                "'Folder per preset' to keep presets that share a format apart: each preset's files go in a folder "
+                "named after it in capitals (SOCIAL, REGULAR, PRINT), inside the date folder when Date subfolders is on.\n\n"
                 "Choose a scope - the current image, the keepers (K) in the filmstrip folder, and so on - "
                 "then click Export."
             ),
@@ -303,7 +304,7 @@ class ExportPanel(CollapsiblePanel):
         body.addLayout(self._subfolder_row)
 
         self._preset_folders = QCheckBox("Folder per preset")
-        self._preset_folders.setToolTip("Put each preset's files in a subfolder named after it.")
+        self._preset_folders.setToolTip("Put each preset's files in a folder named after it, in capitals (SOCIAL, REGULAR, PRINT). With Date subfolders on, it goes inside the date folder: 23-11-2026/SOCIAL.")
         self._preset_folders.toggled.connect(self._on_changed)
         body.addWidget(self._preset_folders)
 

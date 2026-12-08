@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ..errormarks import logic as error_logic
-from ..metadata.roll import KNOWN_FILMS
+from ..metadata.roll import known_film
 from ..tags import logic as tag_logic
 
 FLAG_KEEPER = "keeper"
@@ -32,6 +32,7 @@ class Meta:
     film_iso: dict[str, int] = field(default_factory=dict)
     versions: dict[str, int] = field(default_factory=dict)
     errors: dict[str, list[str]] = field(default_factory=dict)   # the kinds of fault marked on each photo (Negative tab > Error marking), one entry per mark
+    times: dict[str, str] = field(default_factory=dict)          # photos whose time was corrected in the Maps view's Geotagging module: 'YYYY-MM-DD HH:MM:SS'
 
 
 def load_meta(conn, records: list[dict]) -> Meta:
@@ -48,6 +49,11 @@ def load_meta(conn, records: list[dict]) -> Meta:
     meta.edited = {norm(p) for p in edit_store.touched_paths(conn, paths, DEFAULT_POINTS)}
     for p, tags in edit_store.all_tagged(conn).items():
         meta.tags[norm(p)] = tags
+    try:
+        for p, taken in conn.execute("SELECT path, taken FROM photo_times"):
+            meta.times[norm(p)] = taken
+    except Exception:
+        pass
     for p, n in edit_store.version_counts(conn).items():
         meta.versions[norm(p)] = n
     for folder in {r["folder"] for r in records}:
@@ -91,11 +97,14 @@ def build_rows(records: list[dict], meta: Meta) -> list[dict]:
     for rec in records:
         row = dict(rec)
         key = norm(rec["path"])
+        if key in meta.times:                       # a corrected time replaces the file's
+            row["taken"], row["taken_exif"] = meta.times[key], 1
+            rec = {**rec, "taken": row["taken"]}
         card = meta.rolls.get(norm(rec["folder"]), {})
         note, place = meta.notes.get(key, ("", ""))
         tags = meta.tags.get(key, [])
         errors = meta.errors.get(key, [])
-        film_iso = int(card.get("iso") or 0) or KNOWN_FILMS.get(str(card.get("film", "")).strip(), (0,))[0] or meta.film_iso.get(key, 0)
+        film_iso = int(card.get("iso") or 0) or (known_film(str(card.get("film", ""))) or (0,))[0] or meta.film_iso.get(key, 0)
         row.update(
             exif_iso=rec["iso"], iso=film_iso, iso_from_film=bool(film_iso),
             key=key, folder_key=norm(rec["folder"]), versions=meta.versions.get(key, 1), rating=meta.ratings.get(key, 0), flag=meta.flags.get(key), edited=key in meta.edited,

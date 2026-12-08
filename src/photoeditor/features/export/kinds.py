@@ -8,6 +8,7 @@
 """
 
 import numpy as np
+from ..safefile import replace_file, safe_unlink
 
 KINDS = ("standard", "flat", "linear", "density")
 KIND_LABELS = {
@@ -85,11 +86,11 @@ def write_tiff16(pixels: np.ndarray, dest: str, compression: str = "lzw", dpi: i
         ])
         if not ok:
             raise OSError("the TIFF could not be written")
-        os.replace(tmp, dest)
+        replace_file(tmp, dest)
     finally:
         if os.path.exists(tmp):
             try:
-                os.remove(tmp)
+                safe_unlink(tmp)
             except OSError:
                 pass
     return pixels.shape[1], pixels.shape[0]
@@ -115,11 +116,11 @@ def _write_tiff16_tags(pixels: np.ndarray, dest: str, tmp: str, compression: str
                 continue
         else:
             raise OSError("the TIFF could not be written")
-        os.replace(tmp, dest)
+        replace_file(tmp, dest)
     finally:
         if os.path.exists(tmp):
             try:
-                os.remove(tmp)
+                safe_unlink(tmp)
             except OSError:
                 pass
     return pixels.shape[1], pixels.shape[0]

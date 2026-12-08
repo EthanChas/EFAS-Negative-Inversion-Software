@@ -8,8 +8,10 @@ import time
 from collections import deque
 from dataclasses import replace
 
+import numpy as np
+
 from . import exposure as ex
-from . import liveview, naming
+from . import focusreturn, liveview, naming
 from .backend import CameraBackend, TetherError
 
 # how a press of each coarseness drives the lens: (the size of one step, 1 finest to 3 coarsest, and how many steps are sent). One step can be smaller than the picture's own
@@ -42,6 +44,8 @@ class TetherSession:
         self.history: deque = deque(maxlen=HISTORY)
         self.best = 0.0
         self.latest = 0.0
+        self.readings = 0                     # how many sharpness readings there have been: a job waiting for fresh ones counts them
+        self.lens = focusreturn.LensTrack()   # where the lens is, as steps counted, and the readings taken at each place
         self.opened = False
 
     # ------------------------------------------------------------ the camera
@@ -67,6 +71,7 @@ class TetherSession:
             if self._view.region != old.region:
                 self.best, self.latest = 0.0, 0.0
                 self.history.clear()
+                self.lens.clear_records()
             return self._view
 
     def step(self, last_seq: int):
@@ -84,25 +89,35 @@ class TetherSession:
         self.latest = value
         self.best = max(self.best, value)
         self.history.append(value)
+        self.lens.note(value, time.monotonic())
+        self.readings += 1
 
     def reset_best(self) -> None:
         self.best = self.latest
         self.history.clear()
+        self.lens.clear_records()
 
     # ------------------------------------------------------------ doing things
     def focus(self, direction: str, coarseness: str = "medium") -> None:
         if coarseness not in FOCUS_MOVES:
             raise ValueError(f"coarseness is one of {', '.join(FOCUS_MOVES)}, not {coarseness!r}")
         size, steps = FOCUS_MOVES[coarseness]
-        self.backend.focus(direction, size, steps)
+        self._drive(direction, size, steps)
 
-    def set_zoom(self, level: int, center: tuple[float, float] | None = None) -> None:
-        """Zoom the camera's own live picture (1, 5 or 10 times) on `center` (fractions of the picture); what was the best sharpness so far is of a different picture now, so it starts over."""
+    def _drive(self, direction: str, size: int, steps: int) -> None:
+        """Drive the lens and count the steps that were taken (a step that failed is not counted: the backend raises before it returns)."""
+        self.backend.focus(direction, size, steps)
+        self.lens.moved(direction, size, steps, time.monotonic())
+
+    def set_zoom(self, level: int, center: tuple[float, float] | None = None) -> str:
+        """Zoom the camera's own live picture (1, 5 or 10 times) on `center` (fractions of the picture); what was the best sharpness so far is of a different picture now, so it starts over.
+        Returns a sentence about how the camera did it when there is one worth showing (a body that cannot do 10x itself), else ''."""
         if center is None:
-            self.backend.set_zoom(int(level))
+            note = self.backend.set_zoom(int(level))
         else:
-            self.backend.set_zoom(int(level), center)
+            note = self.backend.set_zoom(int(level), center)
         self.reset_best()
+        return note or ""
 
     # ------------------------------------------------------------ exposure
     def exposure(self) -> ex.ExposureState | None:
@@ -110,6 +125,7 @@ class TetherSession:
 
     def set_exposure(self, key: str, code: int) -> None:
         self.backend.set_exposure(key, int(code))
+        self.reset_best()       # the readings scale with the light (a stop less is about half the reading), so the best of before no longer means anything
 
     def _level_after(self, after_seq: int, settle_s: float, timeout_s: float = 4.0) -> tuple[int, float | None]:
         """(the number of the newest frame, its metered level) once the camera has shown a few new pictures after a change (a live picture lags the setting by a few frames)."""
@@ -150,9 +166,105 @@ class TetherSession:
             if say is not None:
                 say(f"Round {round_no}: {ex.label('tv', code)} to {ex.label('tv', new)} ({stops:+.1f} stops wanted)")
             self.backend.set_exposure("tv", new)
+            self.reset_best()
             state = self.backend.exposure() or state
             seq, level = self._level_after(seq, settle_s)
         return ex.AutoResult(False, "It got close but did not settle: the picture may be changing (the light, or the film moving). Try again.", ex.MAX_ROUNDS)
+
+    # ------------------------------------------------------------ back to the sharpest point
+    def _fresh(self, count: int = 4, settle_s: float = 0.35, timeout_s: float = 4.0) -> float | None:
+        """The average of `count` new sharpness readings, taken once the picture has had `settle_s` to catch up with the lens (a live picture lags the lens); None when none come."""
+        time.sleep(settle_s)
+        end = time.monotonic() + timeout_s
+        seen, got = self.readings, []
+        while time.monotonic() < end and len(got) < count:
+            if self.readings > seen + len(got):
+                got.append(self.latest)
+            time.sleep(0.004)
+        return float(np.mean(got)) if got else None
+
+    def _drive_by(self, steps: dict) -> None:
+        """Drive the lens by `steps` of each size (far positive), the biggest size first, in short runs (one request to the camera can only be so long)."""
+        for size in sorted(steps, reverse=True):
+            n = int(steps[size])
+            while n:
+                run = min(abs(n), 20)
+                self._drive("far" if n > 0 else "near", size, run)
+                n -= run if n > 0 else -run
+
+    def go_to_sharpest(self, say=None, settle_s: float = 0.35) -> focusreturn.FocusReturn:
+        """Drive the lens back to the sharpest point the readings have found since they were last cleared (Reset Best, a new region, a new zoom or exposure clear them): the steps that undo the
+        difference in the count, then a search in fine steps round that place (see features/tether/focusreturn.py) that finds the top of the peak whatever the count missed by.
+        `say(text)` is told how it is going. Never raises for a lens that cannot get there: the result says what happened."""
+        say = say or (lambda _t: None)
+        found = self.lens.sharpest()
+        if found is None:
+            return focusreturn.FocusReturn(False, "Nothing has been recorded yet. Drive the lens through the sharp spot first (go past it and back), then press this.")
+        target, best, _n = found
+        if best <= 1e-9:
+            return focusreturn.FocusReturn(False, "The readings so far were all zero (nothing in the measured square to focus on), so there is no sharp point to go back to. Click the picture on a detailed spot and sweep again.")
+        difference = self.lens.difference_to(target)
+        if any(difference.values()):
+            say("Going back to the sharpest point...")
+            self._drive_by(difference)
+        say("Fine-tuning...")
+        at = 0                      # the fine-step offset from where the replay left the lens
+        centre, stride = 0, 2
+        top = None
+
+        def goto(offset: int) -> None:
+            nonlocal at
+            offset = int(round(offset))
+            if offset != at:
+                self._drive_by({1: offset - at})
+                at = offset
+
+        def approach(offset: int) -> None:
+            """Arrive at `offset` going the same way every time (farther): a lens has slack when it reverses, and a spot reached from the other side is a few steps off from the same spot reached from
+            this one. The readings are all taken going farther, so the lens is put where they say it should be by the same route."""
+            margin = max(2 * stride, 8)
+            goto(offset - margin)
+            goto(offset)
+
+        converged = False
+        for _round in range(12):
+            offsets = [centre + k * stride for k in (-2, -1, 0, 1, 2)]
+            values = []
+            for number, o in enumerate(offsets):
+                approach(o) if number == 0 else goto(o)
+                reading = self._fresh(3, settle_s)
+                if reading is None:
+                    return focusreturn.FocusReturn(False, "No live picture came while fine-tuning: check the camera is still showing one.")
+                values.append(reading)
+            peak = max(values)
+            if peak <= 1e-9 or (peak - min(values)) / peak < focusreturn.FLAT:
+                if stride >= 64:
+                    break           # flat even at a wide stride: this part of the range has nothing to tell
+                stride *= 2         # the window is inside the noise: a wider one
+                continue
+            i = int(np.argmax(values))
+            if i in (0, len(values) - 1):
+                centre = offsets[i]  # the top is outside the window: move the window there and look again, with bigger strides while it keeps climbing
+                stride = min(stride * 2, 32)
+                continue
+            vertex = focusreturn.parabola_top(offsets, values)
+            top = offsets[i] if vertex is None else min(max(vertex, offsets[1]), offsets[-2])
+            converged = True
+            break
+        if top is None:
+            top = centre
+        approach(top)
+        final = self._fresh(6, settle_s)
+        if final is None:
+            return focusreturn.FocusReturn(False, "No live picture came to check the result.")
+        share = final / best
+        if not converged and not (peak <= 1e-9 or (peak - min(values)) / max(peak, 1e-9) < focusreturn.FLAT):
+            return focusreturn.FocusReturn(False, f"Stopped before it found the top of the peak (the reading was still rising, now {share * 100:.0f}% of the best recorded): press this again to carry on. "
+                                                  "The lens may have been turned by hand.", share)
+        if share >= 0.9:
+            return focusreturn.FocusReturn(True, f"At the sharpest point: {min(share, 1.0) * 100:.0f}% of the best reading recorded.", share)
+        return focusreturn.FocusReturn(False, f"Only {share * 100:.0f}% of the best reading recorded. The lens may have been turned by hand, or the film, light or exposure changed since: "
+                                              "drive through the sharp spot again and press this once more.", share)
 
     def next_frame_number(self) -> int:
         return naming.next_frame(self.folder, self.prefix)

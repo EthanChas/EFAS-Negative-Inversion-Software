@@ -93,7 +93,7 @@ def test_several_presets_go_to_their_own_folders(roll, tmp_path):
     out = tmp_path / "out"
     r = run(["convert", str(roll / "f2.png"), "--preset", "Web (2048", "--preset", "Archive", "--out", str(out), "--quiet"], tmp_path / "data")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert {p.name for p in out.iterdir()} == {"Web (2048 px JPEG)", "Archive (full-size PNG)"}
+    assert {p.name for p in out.iterdir()} == {"WEB (2048 PX JPEG)", "ARCHIVE (FULL-SIZE PNG)"}, "a folder for each preset, named after it in capitals"
 
 
 def test_bad_arguments_exit_with_status_2_and_say_why(roll, tmp_path):

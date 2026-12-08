@@ -111,8 +111,6 @@ class MetadataPayload:
     scan_exposure: str = ""
     scan_method: str = ""
     scan_datetime: str = ""
-    scan_gps_latitude: Optional[float] = None
-    scan_gps_longitude: Optional[float] = None
 
     image_description: str = ""
     developer: str = ""
@@ -210,8 +208,6 @@ class MetadataPayload:
             scan.append(("Scan method", self.scan_method))
         if self.scan_datetime:
             scan.append(("Scan date", self.scan_datetime))
-        if self.scan_gps_latitude is not None and self.scan_gps_longitude is not None:
-            scan.append(("Scan place", format_coords(self.scan_gps_latitude, self.scan_gps_longitude)))
         if self.capture_roll:
             scan.append(("Roll", self.capture_roll))
         if self.capture_frame is not None:
@@ -382,8 +378,6 @@ def build_metadata_payload(
         scan_exposure=scan.exposure,
         scan_method=config.scanning.strip(),
         scan_datetime=scan.datetime_original,
-        scan_gps_latitude=scan.gps_latitude,
-        scan_gps_longitude=scan.gps_longitude,
         developer=config.developer.strip(),
         notes=config.note.strip(),
         dilution=config.process_dilution.strip(),
@@ -434,8 +428,6 @@ def build_metadata_payload(
         scan_exposure=draft.scan_exposure,
         scan_method=draft.scan_method,
         scan_datetime=draft.scan_datetime,
-        scan_gps_latitude=draft.scan_gps_latitude,
-        scan_gps_longitude=draft.scan_gps_longitude,
         image_description=desc,
         developer=draft.developer,
         notes=draft.notes,

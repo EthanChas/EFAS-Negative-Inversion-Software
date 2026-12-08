@@ -29,6 +29,7 @@ ACTIONS: tuple[KeyAction, ...] = (
     KeyAction("rating_5", "5 stars", "Culling a roll", "5"),
     KeyAction("fit_100", "Toggle fit to window / 100%", "Viewing", "Z"),
     KeyAction("split_view", "Before & after", "Viewing", "\\"),
+    KeyAction("grain_focuser", "Grain focuser (a loupe that follows the cursor, with an acutance figure)", "Viewing", "Shift+L"),
     KeyAction("test_strip", "Test strip (exposure x contrast)", "Viewing", "Shift+T"),
     KeyAction("ring_around", "Ring-around (colour cast)", "Viewing", "Shift+F"),
     KeyAction("toggle_panels", "Hide / show the side panels", "Viewing", "Tab"),
@@ -61,8 +62,10 @@ ACTIONS: tuple[KeyAction, ...] = (
     KeyAction("auto_crop", "Auto crop & straighten", "Editing", "Ctrl+Shift+A", "menu"),
     KeyAction("gradient_crop", "Gradient border crop & rotate", "Editing", "Ctrl+Shift+G", "menu"),
     KeyAction("reset_edits", "Reset all edits on this photo", "Editing", "Ctrl+Shift+R", "menu"),
-    KeyAction("copy_settings", "Copy this photo's settings", "Editing", "Ctrl+Shift+C", "menu"),
-    KeyAction("paste_settings", "Paste settings", "Editing", "Ctrl+Shift+V", "menu"),
+    KeyAction("copy_settings", "Copy this photo's settings (darktable's Ctrl+C)", "Editing", "Ctrl+C", "menu"),
+    KeyAction("copy_settings_alt", "Copy this photo's settings (second key)", "Editing", "Ctrl+Shift+C", "menu"),
+    KeyAction("paste_settings", "Paste settings (darktable's Ctrl+V)", "Editing", "Ctrl+V", "menu"),
+    KeyAction("paste_settings_alt", "Paste settings (second key)", "Editing", "Ctrl+Shift+V", "menu"),
     KeyAction("open_folder", "Open a folder", "Files", "Ctrl+Shift+O", "menu"),
     KeyAction("quick_export", "Quick export", "Files", "Ctrl+E", "menu"),
 )
@@ -74,6 +77,13 @@ FIXED_KEYS: tuple[tuple[str, str, str], ...] = (
     ("Views", "Enter", "Open the photo in the editor"),
     ("Views", "Ctrl+wheel", "Thumbnail size"),
     ("Files", "Drag and drop", "Drop a folder or photos on the window"),
+    ("Maps", "Ctrl+Z / Ctrl+Y", "Undo / redo a photo moved on the map (the Edit menu's keys)"),
+    ("Maps", "Ctrl+F", "Show or hide the strip of photos under the map"),
+    ("Maps", "Ctrl+S", "Filtered images: only the Workbench's list on the map"),
+    ("Maps", "Shift+S", "Go through the ways a marker is drawn: thumbnails, count, none"),
+    ("Maps", "Arrows, Ctrl+arrows", "Move the map 10, or 100, pixels"),
+    ("Maps", "Shift+drag a marker", "Move the whole group of photos under it"),
+    ("Maps", "Wheel", "Zoom the map; over a marker, the next photo of its group; inside a location, its size"),
 )
 
 

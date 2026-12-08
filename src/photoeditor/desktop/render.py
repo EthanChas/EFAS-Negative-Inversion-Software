@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from ..features.lut import strips
 from ..features.open_image import camera
 from ..features.open_image.logic import is_raw, source_encoding
 from ..features.color.logic import adjust_saturation, adjust_temperature_tint
@@ -28,7 +29,7 @@ from ..features.colormix.logic import KEYS as COLOR_KEYS
 from ..features.colormix.logic import apply_color
 from ..features.colormix.logic import is_neutral as color_is_neutral
 from ..features.lablook.logic import apply_lab_tone
-from ..features.negative import filmcurve, negpy056, noritsu, printengine
+from ..features.negative import filmcurve, negadoctor, negpy056, noritsu, printengine
 from ..features.negative.metering import MAX_BUFFER, Metering
 from ..features.lookpresets.modules import off_overrides
 from ..features.aidust import logic as aidust
@@ -57,8 +58,10 @@ from ..features.edgebleed import logic as edge_logic
 from ..features.edgecolor import logic as ec_logic
 from ..features.grainsharp import logic as gs_logic
 from ..features.colorbalancergb import logic as cbr_logic
+from ..features.contrasteq import logic as ce_logic
 from ..features.diffuse import logic as dif_logic
 from ..features.gpu import colorbalance as gpu_colorbalance
+from ..features.gpu import contrasteq as gpu_contrasteq
 from ..features.gpu import diffuse as gpu_diffuse
 from ..features.toneequalizer import logic as teq_logic
 from ..features.masks import state as mask_state
@@ -286,6 +289,67 @@ class EditParams:
     cbr_grey_fulcrum: float = 0.1845
     cbr_contrast: float = 0.0
     cbr_formula: float = 1.0
+    ce_mix: float = 1.0
+    ce_x_L_0: float = 0.0
+    ce_x_L_1: float = 0.2
+    ce_x_L_2: float = 0.4
+    ce_x_L_3: float = 0.6
+    ce_x_L_4: float = 0.8
+    ce_x_L_5: float = 1.0
+    ce_x_c_0: float = 0.0
+    ce_x_c_1: float = 0.2
+    ce_x_c_2: float = 0.4
+    ce_x_c_3: float = 0.6
+    ce_x_c_4: float = 0.8
+    ce_x_c_5: float = 1.0
+    ce_x_s_0: float = 0.0
+    ce_x_s_1: float = 0.2
+    ce_x_s_2: float = 0.4
+    ce_x_s_3: float = 0.6
+    ce_x_s_4: float = 0.8
+    ce_x_s_5: float = 1.0
+    ce_x_Lt_0: float = 0.0
+    ce_x_Lt_1: float = 0.2
+    ce_x_Lt_2: float = 0.4
+    ce_x_Lt_3: float = 0.6
+    ce_x_Lt_4: float = 0.8
+    ce_x_Lt_5: float = 1.0
+    ce_x_ct_0: float = 0.0
+    ce_x_ct_1: float = 0.2
+    ce_x_ct_2: float = 0.4
+    ce_x_ct_3: float = 0.6
+    ce_x_ct_4: float = 0.8
+    ce_x_ct_5: float = 1.0
+    ce_y_L_0: float = 0.5
+    ce_y_L_1: float = 0.5
+    ce_y_L_2: float = 0.5
+    ce_y_L_3: float = 0.5
+    ce_y_L_4: float = 0.5
+    ce_y_L_5: float = 0.5
+    ce_y_c_0: float = 0.5
+    ce_y_c_1: float = 0.5
+    ce_y_c_2: float = 0.5
+    ce_y_c_3: float = 0.5
+    ce_y_c_4: float = 0.5
+    ce_y_c_5: float = 0.5
+    ce_y_s_0: float = 0.5
+    ce_y_s_1: float = 0.5
+    ce_y_s_2: float = 0.5
+    ce_y_s_3: float = 0.5
+    ce_y_s_4: float = 0.5
+    ce_y_s_5: float = 0.5
+    ce_y_Lt_0: float = 0.0
+    ce_y_Lt_1: float = 0.0
+    ce_y_Lt_2: float = 0.0
+    ce_y_Lt_3: float = 0.0
+    ce_y_Lt_4: float = 0.0
+    ce_y_Lt_5: float = 0.0
+    ce_y_ct_0: float = 0.0
+    ce_y_ct_1: float = 0.0
+    ce_y_ct_2: float = 0.0
+    ce_y_ct_3: float = 0.0
+    ce_y_ct_4: float = 0.0
+    ce_y_ct_5: float = 0.0
     scan_width: int = 0   # the width of the original scan this picture is made from (0: the picture is the scan), so a grain size in scan pixels can be turned into this picture's pixels
     vignette: float = 0.0
     vignette_size: float = 0.5
@@ -509,6 +573,67 @@ class EditParams:
             cbr_grey_fulcrum=float(getattr(s, "cbr_grey_fulcrum", 0.1845)),
             cbr_contrast=float(getattr(s, "cbr_contrast", 0.0)),
             cbr_formula=float(getattr(s, "cbr_formula", 1.0)),
+            ce_mix=float(getattr(s, "ce_mix", 1.0)),
+            ce_x_L_0=float(getattr(s, "ce_x_L_0", 0.0)),
+            ce_x_L_1=float(getattr(s, "ce_x_L_1", 0.2)),
+            ce_x_L_2=float(getattr(s, "ce_x_L_2", 0.4)),
+            ce_x_L_3=float(getattr(s, "ce_x_L_3", 0.6)),
+            ce_x_L_4=float(getattr(s, "ce_x_L_4", 0.8)),
+            ce_x_L_5=float(getattr(s, "ce_x_L_5", 1.0)),
+            ce_x_c_0=float(getattr(s, "ce_x_c_0", 0.0)),
+            ce_x_c_1=float(getattr(s, "ce_x_c_1", 0.2)),
+            ce_x_c_2=float(getattr(s, "ce_x_c_2", 0.4)),
+            ce_x_c_3=float(getattr(s, "ce_x_c_3", 0.6)),
+            ce_x_c_4=float(getattr(s, "ce_x_c_4", 0.8)),
+            ce_x_c_5=float(getattr(s, "ce_x_c_5", 1.0)),
+            ce_x_s_0=float(getattr(s, "ce_x_s_0", 0.0)),
+            ce_x_s_1=float(getattr(s, "ce_x_s_1", 0.2)),
+            ce_x_s_2=float(getattr(s, "ce_x_s_2", 0.4)),
+            ce_x_s_3=float(getattr(s, "ce_x_s_3", 0.6)),
+            ce_x_s_4=float(getattr(s, "ce_x_s_4", 0.8)),
+            ce_x_s_5=float(getattr(s, "ce_x_s_5", 1.0)),
+            ce_x_Lt_0=float(getattr(s, "ce_x_Lt_0", 0.0)),
+            ce_x_Lt_1=float(getattr(s, "ce_x_Lt_1", 0.2)),
+            ce_x_Lt_2=float(getattr(s, "ce_x_Lt_2", 0.4)),
+            ce_x_Lt_3=float(getattr(s, "ce_x_Lt_3", 0.6)),
+            ce_x_Lt_4=float(getattr(s, "ce_x_Lt_4", 0.8)),
+            ce_x_Lt_5=float(getattr(s, "ce_x_Lt_5", 1.0)),
+            ce_x_ct_0=float(getattr(s, "ce_x_ct_0", 0.0)),
+            ce_x_ct_1=float(getattr(s, "ce_x_ct_1", 0.2)),
+            ce_x_ct_2=float(getattr(s, "ce_x_ct_2", 0.4)),
+            ce_x_ct_3=float(getattr(s, "ce_x_ct_3", 0.6)),
+            ce_x_ct_4=float(getattr(s, "ce_x_ct_4", 0.8)),
+            ce_x_ct_5=float(getattr(s, "ce_x_ct_5", 1.0)),
+            ce_y_L_0=float(getattr(s, "ce_y_L_0", 0.5)),
+            ce_y_L_1=float(getattr(s, "ce_y_L_1", 0.5)),
+            ce_y_L_2=float(getattr(s, "ce_y_L_2", 0.5)),
+            ce_y_L_3=float(getattr(s, "ce_y_L_3", 0.5)),
+            ce_y_L_4=float(getattr(s, "ce_y_L_4", 0.5)),
+            ce_y_L_5=float(getattr(s, "ce_y_L_5", 0.5)),
+            ce_y_c_0=float(getattr(s, "ce_y_c_0", 0.5)),
+            ce_y_c_1=float(getattr(s, "ce_y_c_1", 0.5)),
+            ce_y_c_2=float(getattr(s, "ce_y_c_2", 0.5)),
+            ce_y_c_3=float(getattr(s, "ce_y_c_3", 0.5)),
+            ce_y_c_4=float(getattr(s, "ce_y_c_4", 0.5)),
+            ce_y_c_5=float(getattr(s, "ce_y_c_5", 0.5)),
+            ce_y_s_0=float(getattr(s, "ce_y_s_0", 0.5)),
+            ce_y_s_1=float(getattr(s, "ce_y_s_1", 0.5)),
+            ce_y_s_2=float(getattr(s, "ce_y_s_2", 0.5)),
+            ce_y_s_3=float(getattr(s, "ce_y_s_3", 0.5)),
+            ce_y_s_4=float(getattr(s, "ce_y_s_4", 0.5)),
+            ce_y_s_5=float(getattr(s, "ce_y_s_5", 0.5)),
+            ce_y_Lt_0=float(getattr(s, "ce_y_Lt_0", 0.0)),
+            ce_y_Lt_1=float(getattr(s, "ce_y_Lt_1", 0.0)),
+            ce_y_Lt_2=float(getattr(s, "ce_y_Lt_2", 0.0)),
+            ce_y_Lt_3=float(getattr(s, "ce_y_Lt_3", 0.0)),
+            ce_y_Lt_4=float(getattr(s, "ce_y_Lt_4", 0.0)),
+            ce_y_Lt_5=float(getattr(s, "ce_y_Lt_5", 0.0)),
+            ce_y_ct_0=float(getattr(s, "ce_y_ct_0", 0.0)),
+            ce_y_ct_1=float(getattr(s, "ce_y_ct_1", 0.0)),
+            ce_y_ct_2=float(getattr(s, "ce_y_ct_2", 0.0)),
+            ce_y_ct_3=float(getattr(s, "ce_y_ct_3", 0.0)),
+            ce_y_ct_4=float(getattr(s, "ce_y_ct_4", 0.0)),
+            ce_y_ct_5=float(getattr(s, "ce_y_ct_5", 0.0)),
             masks_json=mask_state.masks_json(getattr(s, "masks", None)),
             retouch_json=rt_logic.to_json(getattr(s, "retouch", None)),
             retouch_view=str(getattr(s, "retouch_view", "") or ""),
@@ -549,6 +674,7 @@ class RenderJob:
     overlay: bool = False
     clip: tuple = (False, False)
     flatfield: tuple | None = None
+    warm: bool = False        # only fill the renderer's caches with the full-size (hq) render: nothing is shown or emitted
 
 
 @dataclass
@@ -613,7 +739,7 @@ def density_settings(m: Metering) -> "printengine.Settings":
     """The settings the scan is turned into a density image with: the Print Engine's, except that NegPy 0.56 (old), the Noritsu look and Original with a film profile take out no dye
     crosstalk (NegPy 0.56 has none by default)."""
     s = print_settings(m)
-    return dataclasses.replace(s, unmix_strength=0.0) if (m.engine in ("negpy056", "noritsu") or standard_in_density(m)) else s
+    return dataclasses.replace(s, unmix_strength=0.0) if (m.engine in ("negpy056", "noritsu", "darktable") or standard_in_density(m)) else s
 
 
 def standard_in_density(m: Metering) -> bool:
@@ -623,7 +749,7 @@ def standard_in_density(m: Metering) -> bool:
 
 def converts_in_density(m: Metering) -> bool:
     """Whether the conversion reads the scan as a density image (the others read its codes as they are)."""
-    return m.engine in ("print", "negpy056", "noritsu") or standard_in_density(m)
+    return m.engine in ("print", "negpy056", "noritsu", "darktable") or standard_in_density(m)
 
 
 def negpy056_settings(m: Metering, black_and_white: bool) -> "negpy056.Settings":
@@ -637,6 +763,17 @@ def noritsu_settings(m: Metering) -> "noritsu.Settings":
     """noritsu-tool's options for a photo's metering (see features/negative/noritsu.py)."""
     return noritsu.Settings(stock=m.nor_stock, lab=m.nor_lab, real_curve=m.nor_real_curve, variant=(noritsu.DEFAULT_VARIANT if (noritsu.is_film_variant(m.nor_variant) and m.film_profile_in_use()) else m.nor_variant), contrast=m.nor_contrast, toe=m.nor_toe, gamma=m.nor_gamma, saturation=m.nor_sat, dmin_pct=m.nor_dmin_pct,
                             dmax_pct=m.nor_dmax_pct, use_border=m.nor_border, auto_wb=m.nor_auto_wb, wb_warmth=m.nor_wb_warmth, wb_tint=m.nor_wb_tint)
+
+
+def negadoctor_settings(m: Metering) -> "negadoctor.Settings":
+    """darktable negadoctor's parameters for a photo's metering (see features/negative/negadoctor.py)."""
+    return negadoctor.Settings(film=m.dt_film, dmin=m.dt_dmin, wb_high=m.dt_wb_high, wb_low=m.dt_wb_low, d_max=m.dt_dmax, offset=m.dt_offset, black=m.dt_black, gamma=m.dt_gamma, soft_clip=m.dt_soft_clip, exposure=m.dt_exposure)
+
+
+def negadoctor_fields(s: "negadoctor.Settings") -> dict:
+    """negadoctor parameters as the Metering fields that hold them."""
+    return {"dt_film": s.film, "dt_dmin": tuple(s.dmin), "dt_wb_high": tuple(s.wb_high), "dt_wb_low": tuple(s.wb_low), "dt_dmax": s.d_max, "dt_offset": s.offset, "dt_black": s.black, "dt_gamma": s.gamma,
+            "dt_soft_clip": s.soft_clip, "dt_exposure": s.exposure}
 
 
 def _source_encoding(s) -> str | None:
@@ -667,6 +804,7 @@ class Renderer:
         self._mask_plane = None        # the contrast mask's plane for the last metering (kept while a slider moves)
         self._print_build = None       # the NegPy Conversion's last table and the numbers behind it (printengine.PrintBuild), for the stages that work on each pixel before it
         self._noritsu_density = None   # the density the Noritsu look last read its statistics from (for its Suggest settings)
+        self._dt_state = None          # darktable method: (what its pickers read off the picture, the settings the table was last made with)
         self._invert_key = None
         self._retouch: OrderedDict = OrderedDict()
         self.ai_prob_lookup = None
@@ -807,6 +945,18 @@ class Renderer:
             density = self._noritsu_density
         return None if density is None else noritsu.suggest_params(noritsu.estimate_neg_density(density), look)
 
+    def negadoctor_values(self, m: Metering, fresh: bool = False) -> dict | None:
+        """The negadoctor settings (Metering fields) the darktable method last used: the picture's own when it read them, else the hand ones. `fresh`: what the picture gives now, for a person
+        who wants to start from it. None before the method has drawn a picture."""
+        with self.lock:
+            state = self._dt_state
+        if state is None:
+            return None
+        picks, applied = state
+        if fresh:
+            applied = negadoctor.auto_settings(negadoctor_settings(m), picks)
+        return negadoctor_fields(applied)
+
     @staticmethod
     def _film_curve_for(m: Metering, density: np.ndarray, base_density) -> "filmcurve.FilmCurve | None":
         """The film curve (features/negative/filmcurve) of a photo's film profile for the Original and Noritsu conversions: the film base is the sampled one (as a density) when there is
@@ -869,6 +1019,16 @@ class Renderer:
                     settings = dataclasses.replace(settings, roll_dmin=roll[0], roll_dmax=roll[1])
                 plan = noritsu.plan_from_density(self._noritsu_density, settings, border=drawn is None, film=film)
                 self._invert_lut = noritsu.build_lut(plan, printengine.DENSITY_SCALE)
+            elif params.metering.engine == "darktable":      # (negadoctor: per colour channel, in light; its pickers are read off the picture's own extremes when the settings are automatic)
+                block = analysis_region(pixels, rect, params.metering.buffer)
+                base_light = None if base is None else np.power(10.0, -printengine.base_density(base, density_settings(params.metering), 255.0).astype(np.float64))
+                settings = negadoctor_settings(params.metering)
+                picks = negadoctor.picks_from_density(block, printengine.DENSITY_SCALE, base_light)
+                if params.metering.dt_auto:
+                    settings = negadoctor.auto_settings(settings, picks)
+                with self.lock:
+                    self._dt_state = (picks, settings)
+                self._invert_lut = negadoctor.build_lut(settings, printengine.DENSITY_SCALE)
             elif standard_in_density(params.metering):      # (Original with a film profile, or a B&W print through a filter: its stretch is made on the density image)
                 base_d = None if base is None else printengine.base_density(base, density_settings(params.metering), 255.0)
                 film = self._film_curve_for(params.metering, analysis_region(pixels, rect, params.metering.buffer).astype(np.float32) / np.float32(printengine.DENSITY_SCALE), base_d)
@@ -1151,7 +1311,7 @@ class Renderer:
         with self.lock:
             scale = source.shape[1] / base_width
             source16 = None
-            camera_matrix = None if params.metering.engine in ("negpy056", "noritsu") else camera.matrix_of(source)  # a RAW opened in the camera's primaries: its colour matrix goes on after the inversion (NegPy 0.56 (old) never applies it: its picture is in the sensor's own primaries)
+            camera_matrix = None if params.metering.engine in ("negpy056", "noritsu", "darktable") else camera.matrix_of(source)  # a RAW opened in the camera's primaries: its colour matrix goes on after the inversion (NegPy 0.56 (old) never applies it: its picture is in the sensor's own primaries)
             if params.lens:   # the lens corrections come first (colour fringes, then vignetting unless a flat field has it): the rest works on the corrected picture
                 source = self._lens_corrected(source, token, params.lens, flatfield is not None)
                 token = (token, params.lens, flatfield is not None)
@@ -1170,6 +1330,7 @@ class Renderer:
             teq_active = not teq_logic.is_neutral({k: getattr(params, k) for k in teq_logic.KEYS})       # the three darktable modules that work on the whole picture after the colour (see below)
             cbr_active = not cbr_logic.is_neutral({k: getattr(params, k) for k in cbr_logic.KEYS})
             dif_active = not dif_logic.is_neutral({k: getattr(params, k) for k in dif_logic.KEYS})
+            ce_active = not ce_logic.is_neutral({k: getattr(params, k) for k in ce_logic.KEYS})
             rt_settings = rt_logic.from_json(params.retouch_json)
             rt_copies = [(i, rt_logic.from_json(values.get("settings", ""))) for i, values in inst_logic.thawed(params.instances).get("retouch", ())]
             rt_active = (rt_settings.active() or any(c.active() for _i, c in rt_copies) or params.retouch_view == "scale") and (live is None or "retouch" in live)
@@ -1217,7 +1378,7 @@ class Renderer:
             noritsu_sat = noritsu_settings(params.metering).effective().saturation if (params.negative_inverted and params.metering.engine == "noritsu") else 1.0   # (the Noritsu look's saturation mixes the channels: it cannot be part of the conversion's table)
             mixing = bool(params.shadows or params.highlights or params.saturation or denoise or local or camera_matrix or color_active or abs(noritsu_sat - 1.0) > 1e-4)
             wide = pixels16 is not None
-            keeps_16 = not (blender.any() or rt_active or ec_active or hal_active or carrier_active or gs_active or teq_active or cbr_active or dif_active or params.sharpen_amount or params.vignette or watermark_active(params.wm_film) or params.border > 0
+            keeps_16 = not (blender.any() or rt_active or ec_active or hal_active or carrier_active or gs_active or teq_active or cbr_active or dif_active or ce_active or params.sharpen_amount or params.vignette or watermark_active(params.wm_film) or params.border > 0
                             or params.marks.wanted(params.wm_info, params.wm_camera, params.wm_lens, watermark_active(params.wm_film)))   # nothing after the colour stages needs 8 bits
             deep_ok = deep and wide and keeps_16
             hold_16 = wide and self.wide_mixing and (gpu_pipeline.wide_ok() or not gpu_pipeline.usable(frame.shape))   # the picture stays 16-bit through the mixing stages
@@ -1352,6 +1513,8 @@ class Renderer:
                     pixels = blender.blend(inst_logic.instance_key("grainsharp", copy_id), pixels,
                                            gs_logic.apply_grain_sharpening(pixels, values_i, source.shape[1] / params.scan_width if params.scan_width else 1.0))
 
+            after_colour("contrasteq", ce_logic, ce_logic.LIVE, gpu_contrasteq.usable(pixels.shape), zoom=(params.scan_width / source.shape[1]) if params.scan_width else 1.0,      # (the contrast equalizer: a heavy module, so a preview made while another slider is dragged leaves it out)
+                         full=(params.scan_width, max(1, round(source.shape[0] * params.scan_width / source.shape[1]))) if params.scan_width else None)
             after_colour("diffuse", dif_logic, dif_logic.LIVE, gpu_diffuse.usable(pixels.shape), zoom=(params.scan_width / source.shape[1]) if params.scan_width else 1.0)   # (on the processor it waits for the slider to be let go, as darktable's fast pipe does)
 
             image = apply_crop(pixels, rect)
@@ -1363,7 +1526,7 @@ class Renderer:
                         table = np.ascontiguousarray(np.asarray(lab(tone(ramp)))[0].T)
                     except Exception:      # (anything that is not a plain table: the conversion's own is shown)
                         table = curve_lut
-                stats["curve"] = curveview.build(curve_codes, table, converts_in_density(params.metering), printengine.DENSITY_SCALE)
+                stats["curve"] = curveview.build(curve_codes, table, converts_in_density(params.metering), printengine.DENSITY_SCALE, params.metering.transfer)
             overlay_rgba = None
             if overlay:
                 base_hw = (round(image.shape[0] / scale), round(image.shape[1] / scale))
@@ -1471,6 +1634,11 @@ class RenderThread(QThread):
         if not self.isRunning():
             self.start()
 
+    def is_busy(self) -> bool:
+        """Whether a render is running or waiting."""
+        with self._cond:
+            return self._slot is not None or self._busy
+
     def stop(self) -> None:
         with self._cond:
             self._quit = True
@@ -1502,6 +1670,14 @@ class RenderThread(QThread):
 
     def _execute(self, job: RenderJob) -> None:
         base_width = job.base.shape[1]
+        if job.warm:
+            if job.hq is not None and self._is_current(job.gen):
+                strips.set_background(True)         # nobody waits for this render: it must not queue ahead of the window's own work (see features/lut/strips.py)
+                try:
+                    self._renderer.render(job.hq, job.params, job.token, base_width, None, want_stats=True, flatfield=job.flatfield)
+                finally:
+                    strips.set_background(False)
+            return
         if not job.hq_only:
             image, pre_crop, stats, overlay = self._renderer.render(
                 job.base, job.params, job.token, base_width, job.live, want_stats=job.full, overlay=job.overlay,

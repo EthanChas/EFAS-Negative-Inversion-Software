@@ -126,6 +126,21 @@ _SCRIPT = textwrap.dedent(r'''
     assert session.view.region[:2] == (0.25, 0.4) and session.best == 0.0
     w.measure_centre(); assert session.view.region[:2] == (0.5, 0.5)
 
+    # --- the lens is driven back to the sharpest point it passed: past it and back, then the button (or G)
+    assert w.sharpest_button.isEnabled() and "G" in w.sharpest_button.text() and "G" in shortcuts
+    camera._pos = pc.BEST - 60; camera._frame = None; w.reset_best(); pump(0.4)
+    for direction in ["far"] * 6 + ["near"] * 5:
+        w.focus(direction, "medium"); idle(w); pump(0.25)
+    assert abs(camera.position - pc.BEST) > 20, "the lens is a long way from the sharp point"
+    shortcuts["G"].activated.emit()
+    until(lambda: w._focus_job is not None and w._focus_job.isRunning(), 3.0, what="the drive back to start")
+    idle(w); pump(0.2)
+    assert abs(camera.position - pc.BEST) <= 3, camera.position
+    assert "At the sharpest point" in w.focus_note.text(), w.focus_note.text()
+    w.reset_best(); w.sharpest_button.click(); pump(0.2); idle(w)
+    assert "Nothing has been recorded" in w.focus_note.text(), "with nothing recorded the button says so and does not move the lens"
+    w.focus("far", "fine"); idle(w)
+
     # --- the zoom: the slider and the picture agree; the wheel's zoom keeps the point under the pointer; a drag moves the picture and a click still measures
     from PyQt6.QtCore import QPoint, QPointF
     from PyQt6.QtTest import QTest
@@ -173,6 +188,25 @@ _SCRIPT = textwrap.dedent(r'''
             if attempt == 2:
                 raise
             until(lambda: not any(j.isRunning() for j in list(w._alive)), what="the move")
+    until(lambda: not any(j.isRunning() for j in list(w._alive)), what="the move")
+    # a real click in the little map (not just its signal) moves the camera's zoom frame
+    w.image.map.show(); until(lambda: not w._zoom_sending, what="the camera to be free")
+    QTest.mouseClick(w.image.map, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(int(w.image.map.width() * 0.9), int(w.image.map.height() * 0.5)))
+    until(lambda: camera._zoom_center[0] > 0.85, what="the camera to move its zoom frame to where the map was really clicked")
+    until(lambda: not any(j.isRunning() for j in list(w._alive)), what="the move")
+    # a request that is over before the window joins its end must not leave the window waiting for an answer that has come (the map would then never move the frame again)
+    orig_start = tw.JobWorker.start
+    def start_and_finish(job):
+        orig_start(job)
+        job.wait()
+    tw.JobWorker.start = start_and_finish
+    try:
+        w._set_zoom_centre((0.3, 0.5))
+        pump(0.5)
+        assert not w._zoom_sending, "the window is still waiting for a move that has finished"
+    finally:
+        del tw.JobWorker.start      # (back to the one it inherits)
+    w._set_zoom_centre((0.5, 0.5)); until(lambda: abs(camera._zoom_center[0] - 0.5) < 0.01, what="the frame back in the middle")
     until(lambda: not any(j.isRunning() for j in list(w._alive)), what="the move")
     QTest.mousePress(w.image, Qt.MouseButton.MiddleButton, Qt.KeyboardModifier.NoModifier, QPoint(650, 300))
     from PyQt6.QtGui import QMouseEvent

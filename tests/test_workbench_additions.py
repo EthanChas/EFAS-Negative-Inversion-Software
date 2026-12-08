@@ -68,11 +68,11 @@ _SCRIPT = textwrap.dedent(r"""
         while time.time() < end: app.processEvents(); time.sleep(0.01)
     pump(2)
 
-    # --- Maps and Classroom: buttons before Workbench and Editor. Maps is a page that says Soon; the Classroom is a real page (the Slideshow and the Classroom have their own tests)
+    # --- Maps and Classroom: buttons before Workbench and Editor. Both are real pages (the Slideshow, the Maps view and the Classroom have their own tests)
     assert list(win._view_buttons) == ["slideshow", "maps", "classroom", "lighttable", "editor"], list(win._view_buttons)
     win._view_buttons["maps"].click(); pump(0.3)
-    texts = [l.text() for l in win._view_stack.currentWidget().findChildren(QLabel)]
-    assert texts == ["Maps", "Soon™"], texts
+    assert win._view_stack.currentWidget() is win._maps and win.view_name() == "maps"
+    assert "Soon" not in [l.text() for l in win._view_stack.currentWidget().findChildren(QLabel)], "Maps is a page now, not a notice"
     assert win._view_buttons["maps"].isChecked() and not win._view_buttons["editor"].isChecked() and not win.lighttable_active()
     win._view_buttons["classroom"].click(); pump(0.3)
     assert win._view_stack.currentWidget() is win._classroom and win._view_buttons["classroom"].isChecked() and not win._view_buttons["maps"].isChecked() and not win.lighttable_active()

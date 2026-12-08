@@ -10,6 +10,7 @@ from PIL import Image, ImageFile
 
 from .kinds import SUFFIX as KIND_SUFFIX
 from .sharpen import sharpen_output
+from ..safefile import replace_file, safe_unlink
 
 FORMATS = ("jpeg", "png", "tiff", "webp")
 FORMAT_LABELS = {"jpeg": "JPEG", "png": "PNG", "tiff": "TIFF", "webp": "WebP"}
@@ -167,15 +168,20 @@ def resolve_directory(source_path: str, opts: ExportOptions, preset_name: str | 
     base = os.path.dirname(source_path) if opts.dest_mode == "beside" else opts.folder
     if opts.dest_mode == "beside" and opts.subfolder.strip():
         base = os.path.join(base, _BAD_FILENAME_CHARS.sub("_", opts.subfolder.strip()))
-    if opts.preset_folders and preset_name:
-        base = os.path.join(base, _BAD_FILENAME_CHARS.sub("_", preset_name.strip()) or "preset")
     if opts.date_folders:
         try:
             stamp = datetime.fromtimestamp(os.path.getmtime(source_path)).strftime("%d-%m-%Y")
         except OSError:
             stamp = datetime.now().strftime("%d-%m-%Y")
         base = os.path.join(base, stamp)
+    if opts.preset_folders and preset_name:      # under the date folder: 23-11-2026/SOCIAL, 23-11-2026/PRINT
+        base = os.path.join(base, preset_folder_name(preset_name))
     return base
+
+
+def preset_folder_name(preset_name: str) -> str:
+    """The folder a preset's files go in when "Folder per preset" is on: its name in capitals (Social -> SOCIAL), with characters a folder cannot have replaced."""
+    return _BAD_FILENAME_CHARS.sub("_", preset_name.strip()).upper() or "PRESET"
 
 
 def unique_path(path: str) -> str:
@@ -225,13 +231,14 @@ def srgb_profile_bytes() -> bytes | None:
 def read_exif_bytes(source_path: str) -> bytes | None:
     """EXIF from a standard-format source (not RAW), minus the Orientation
     tag: the app shows and edits the pixels as stored, so a viewer applying
-    the old tag on top would turn exported edits sideways."""
+    the old tag on top would turn exported edits sideways. The GPS block is dropped as well: a digital camera records where the scan was made, not where the frame was shot."""
     try:
         with Image.open(source_path) as img:
             exif = img.getexif()
             if not exif:
                 return None
             exif.pop(274, None)
+            exif.pop(0x8825, None)
             return exif.tobytes()
     except Exception:
         return None
@@ -310,11 +317,11 @@ def save_image(pixels: np.ndarray, dest_path: str, opts: ExportOptions, exif: by
     tmp = dest_path + ".part"
     try:
         img.save(tmp, format=pil_format, **params)
-        os.replace(tmp, dest_path)
+        replace_file(tmp, dest_path)
     finally:
         if os.path.exists(tmp):
             try:
-                os.remove(tmp)
+                safe_unlink(tmp)
             except OSError:
                 pass
     return img.size

@@ -121,7 +121,7 @@ _WINDOW_SCRIPT = textwrap.dedent(r"""
     win.set_view("classroom"); pump(0.3)
     assert win.view_name() == "classroom" and win._classroom.isVisible() and win._classroom.current_lesson_id() == "what-is-efas"
     assert win._view_buttons["classroom"].isChecked() and "coming soon" not in win._view_buttons["classroom"].toolTip().lower()
-    assert win._view_buttons["maps"].toolTip().lower().endswith("coming soon")
+    assert "coming soon" not in win._view_buttons["maps"].toolTip().lower() and "map" in win._view_buttons["maps"].toolTip().lower(), "Maps is a real page now"
 
     # every tool the lessons say they are about is a module in the window (so Show me can go to it)
     titles = {w._title for w in win.findChildren(CollapsiblePanel)}

@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from ..datadir import GEAR_PRESETS_FILE, app_data_dir
 from .models import FORMAT_OPTIONS
-from .roll import KNOWN_FILMS
+from .roll import known_film
 
 KINDS = ("camera", "lens", "film")
 
@@ -103,7 +103,7 @@ def film_info(film: str) -> tuple[Optional[int], str]:
     entry = find("film", film)
     if entry is not None:
         return entry.get("iso"), entry.get("format", "")
-    known = next((v for k, v in KNOWN_FILMS.items() if k.casefold() == film.strip().casefold()), None)
+    known = known_film(film)
     return (known[0], known[1]) if known else (None, "")
 
 

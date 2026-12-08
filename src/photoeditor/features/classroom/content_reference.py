@@ -28,7 +28,7 @@ Look at the histogram ([[histogram-panel]]) and settle the **tone**: Exposure un
 
 ## Carry it across
 
-That one frame now encodes most of what the roll needs. Copy its settings (`Ctrl+Shift+C`), select the other keepers in the Workbench and paste ([[presets-lesson]]). Then walk through the roll and adjust what differs from frame to frame: the exposure, the crop, the dust. Judging frames against each other is easier than judging one at a time, so it often pays to do the whole roll once at speed and then go round again for refinement.
+That one frame now encodes most of what the roll needs. Copy its settings (`Ctrl+C`), select the other keepers in the Workbench and paste ([[presets-lesson]]). Then walk through the roll and adjust what differs from frame to frame: the exposure, the crop, the dust. Judging frames against each other is easier than judging one at a time, so it often pays to do the whole roll once at speed and then go round again for refinement.
 
 ## Export
 
@@ -173,7 +173,7 @@ Keep an eye on the corner triangles of the histogram: stop before they climb. If
            r"""
 The efficient way to finish a roll is to do the hard thinking once, on one frame, and spread what you learn. The frames of one roll share their film, their light and often their subject, so most of the work *is* shared.
 
-Choose a typical frame and make it look right: the conversion, the tone, the colour and the sharpening. When you are happy, **copy its settings** (`Ctrl+Shift+C`). Cropping, rotation and dust repairs are not copied, because they belong to that one frame. Then go to the **Workbench** (`W`), select the other frames (click the first, `Shift`-click the last) and **Paste Settings to Selected**.
+Choose a typical frame and make it look right: the conversion, the tone, the colour and the sharpening. When you are happy, **copy its settings** (`Ctrl+C`). Cropping, rotation and dust repairs are not copied, because they belong to that one frame. Then go to the **Workbench** (`W`), select the other frames (click the first, `Shift`-click the last) and **Paste Settings to Selected**.
 
 That gives every frame the same *look*, and your remaining work is the part that genuinely differs from frame to frame: the **exposure** (frames vary), the **crop**, and the **dust**. Open each frame in turn and adjust those. Measurements that belong to the whole folder (the film base, the flat field) already apply to every frame without being pasted ([[whole-roll-tools]]).
 

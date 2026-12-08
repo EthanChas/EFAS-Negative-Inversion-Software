@@ -20,13 +20,31 @@ _FIELDS_NAMES = {
     "nor_roll_range": "Noritsu roll density range", "nor_auto_wb": "Noritsu auto white balance", "nor_wb_warmth": "Noritsu white balance warmth", "nor_wb_tint": "Noritsu white balance tint", "film_profile": "film curve profile",
     "hold_black": "hold black", "print_stock": "print stock", "stock_colour": "stock colour", "grey_balance": "grey balance", "contrast_mask": "contrast mask", "bw_filter": "B&W filter",
     "meter_frame": "metering the picture, not the holder",
+    "dt_film": "darktable film stock", "dt_dmin": "darktable film base", "dt_wb_high": "darktable illuminant balance", "dt_wb_low": "darktable base light balance", "dt_dmax": "darktable film density range",
+    "dt_offset": "darktable scan exposure bias", "dt_black": "darktable paper black", "dt_gamma": "darktable paper grade", "dt_soft_clip": "darktable paper gloss", "dt_exposure": "darktable print exposure", "dt_auto": "darktable automatic settings",
 }
-ENGINES = ("print", "standard", "negpy056", "noritsu")   # "noritsu" is the Noritsu look (features/negative/noritsu.py: a port of noritsu-tool), "print" is NegPy Conversion (film and paper: features/negative/printengine.py), "standard" is Original (a straight stretch of each channel), "negpy056" is NegPy 0.56 (old): NegPy's own conversion as that version made it (features/negative/negpy056.py)
+ENGINES = ("print", "standard", "negpy056", "noritsu", "darktable")   # "darktable" is darktable's negadoctor (features/negative/negadoctor.py: a port of its source), "noritsu" is the Noritsu look (features/negative/noritsu.py: a port of noritsu-tool), "print" is NegPy Conversion (film and paper: features/negative/printengine.py), "standard" is Original (a straight stretch of each channel), "negpy056" is NegPy 0.56 (old): NegPy's own conversion as that version made it (features/negative/negpy056.py)
 DEFAULT_ENGINE = "print"
 BW_FILTER_KEYS = ("none", "yellow8", "deepyellow15", "orange21", "red25", "yellowgreen11", "green58")     # (printengine.BW_FILTERS, which this file cannot import: it is read first)
 NOR_VARIANTS = ("00000005", "00000002", "00000000")   # (noritsu.VARIANTS, which this file cannot import: it is read first)
 RENAMED_PROFILES = {"kodak-gold-200-data-sheet": "kodak-gold-200-kodak-e7022"}   # film profiles that were replaced under a new id (the first Kodak Gold 200 kept the base density in its curves): a photo that used the old one uses the new
 TRANSFERS = ("auto", "srgb", "bt709", "linear")   # how the scan's codes were made from light; "auto" reads it from the file (RAW decoded by EFAS: bt709, anything else: srgb)
+
+
+def _darktable_fields(data: dict) -> dict:
+    """The negadoctor settings of a saved dict, each pulled into the range darktable allows."""
+    def triple(key, low, high, default):
+        try:
+            a, b, c = data.get(key)
+            return (_num(a, low, high, default[0]), _num(b, low, high, default[1]), _num(c, low, high, default[2]))
+        except (TypeError, ValueError):
+            return default
+    return dict(
+        dt_film=data["dt_film"] if data.get("dt_film") in ("color", "bw") else "color", dt_dmin=triple("dt_dmin", 0.00001, 1.5, (1.0, 0.45, 0.25)),
+        dt_wb_high=triple("dt_wb_high", 0.25, 2.0, (1.0, 1.0, 1.0)), dt_wb_low=triple("dt_wb_low", 0.25, 2.0, (1.0, 1.0, 1.0)), dt_dmax=_num(data.get("dt_dmax"), 0.1, 6.0, 2.046),
+        dt_offset=_num(data.get("dt_offset"), -1.0, 1.0, -0.05), dt_black=_num(data.get("dt_black"), -0.5, 0.5, 0.0755), dt_gamma=_num(data.get("dt_gamma"), 1.0, 8.0, 4.0),
+        dt_soft_clip=_num(data.get("dt_soft_clip"), 0.0001, 1.0, 0.75), dt_exposure=_num(data.get("dt_exposure"), 0.5, 2.0, 0.9245), dt_auto=data.get("dt_auto") is not False,
+    )
 
 
 def _migrated(m: "Metering") -> "Metering":
@@ -104,6 +122,17 @@ class Metering:
     contrast_mask: float = 0.0       # print engine: the darkroom's unsharp contrast mask, after the Fujifilm Frontier's HyperTone
     bw_filter: str = ""              # a B&W print from a colour negative through a contrast filter (printengine.BW_FILTERS; "" for a colour print)
     meter_frame: bool = False        # print engine: with no crop, meter the picture inside the film frame, not the holder round it
+    dt_film: str = "color"           # darktable negadoctor ("darktable" method): colour film or black and white film (negadoctor.FILM_STOCKS)
+    dt_dmin: tuple[float, float, float] = (1.0, 0.45, 0.25)      # the film base's colour as light (negadoctor.Settings; defaults are those of darktable's init)
+    dt_wb_high: tuple[float, float, float] = (1.0, 1.0, 1.0)     # white balance of the enlarger's light
+    dt_wb_low: tuple[float, float, float] = (1.0, 1.0, 1.0)      # white balance of the base light
+    dt_dmax: float = 2.046           # the film's maximum density
+    dt_offset: float = -0.05         # scan exposure bias
+    dt_black: float = 0.0755         # paper black (density correction)
+    dt_gamma: float = 4.0            # paper grade (gamma)
+    dt_soft_clip: float = 0.75       # paper gloss (specular highlights)
+    dt_exposure: float = 0.9245      # print exposure (a multiplier; the panel shows it in EV)
+    dt_auto: bool = True             # darktable method: the film base, density range, offset, white balances, paper black and print exposure are read from the picture (what darktable's pickers do), not taken from the fields above
 
     def film_profile_in_use(self) -> str:
         """The film profile whose curve the conversion puts back: the Curve menu's (none under the Noritsu look while a calibration profile is chosen as its Stock)."""
@@ -177,7 +206,7 @@ class Metering:
             film_profile=data["film_profile"] if isinstance(data.get("film_profile"), str) and 0 < len(data["film_profile"]) <= 120 else "",
             hold_black=data.get("hold_black") is True, print_stock=data["print_stock"] if isinstance(data.get("print_stock"), str) and 0 < len(data["print_stock"]) <= 60 else "",
             stock_colour=_num(data.get("stock_colour"), 0.0, 1.0, 1.0), grey_balance=_num(data.get("grey_balance"), 0.0, 1.0, 0.0), contrast_mask=_num(data.get("contrast_mask"), 0.0, 1.0, 0.0),
-            bw_filter=data["bw_filter"] if data.get("bw_filter") in BW_FILTER_KEYS else "", meter_frame=data.get("meter_frame") is True,
+            bw_filter=data["bw_filter"] if data.get("bw_filter") in BW_FILTER_KEYS else "", meter_frame=data.get("meter_frame") is True, **_darktable_fields(data),
         ))
 
 

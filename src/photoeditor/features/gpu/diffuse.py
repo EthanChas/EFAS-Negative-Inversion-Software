@@ -22,6 +22,7 @@ _lock = threading.Lock()
 _programs: dict = {}
 STATS = {"runs": 0, "pixels": 0}
 MAX_PIXELS = 7_000_000          # per strip: a buffer of 16 bytes a pixel must stay under the card's default 128 MiB a binding
+STRIP_BYTES = 2_200_000_000     # the buffers one strip may hold on the card (`scales + 5` of them, 16 bytes a pixel): a card with 4 GB or more has room, and the picture is never held whole
 RECORD = 64                      # floats in the parameters of one dispatch (a record is padded to 256 bytes, the offset alignment of a binding)
 WORKGROUP = 8
 
@@ -173,6 +174,11 @@ def _program(device) -> _Program:
     return _programs[key]
 
 
+def strip_bytes(rows: int, width: int, scales: int) -> int:
+    """The memory the card needs for a strip of this many rows."""
+    return rows * width * 16 * (scales + 5)
+
+
 def usable(shape) -> bool:
     return enabled() and len(shape) == 3 and shape[2] == 3 and shape[0] * shape[1] >= MIN_PIXELS and gpu_device.available()
 
@@ -322,8 +328,8 @@ def process(pixels: np.ndarray, values: dict, zoom: float) -> np.ndarray | None:
     scales = D.scales_for(values, zoom)
     overlap = (1 << scales) * max(1, int(round(float(values["dif_iterations"]) ** 0.5)))
     rows = max(8, MAX_PIXELS // w)
-    if rows < h and rows < 4 * overlap:
-        return None            # too large for one pass and strips this tall would be mostly overlap: the processor path cuts it up
+    if rows < h and (rows < 2 * overlap or strip_bytes(rows + 2 * overlap, w, scales) > STRIP_BYTES):
+        return None            # too large for one pass and strips this tall would be mostly overlap (or would not fit the card's memory): the caller does it another way (diffuse/logic.py)
     try:
         with _lock:
             out = np.empty_like(pixels)

@@ -22,6 +22,25 @@ def is_under(path: str, folder: str) -> bool:
     return bool(folder) and _norm(path).startswith(_norm(folder).rstrip("\\/") + os.sep)
 
 
+def spelled_like_library(path: str, roots: list[str]) -> str:
+    """`path` spelled the way the Library's scan spells it: the Library folder exactly as it was added, then the rest of the way down with backslashes (scan_files joins with os.scandir).
+    A Library folder added through a dialog carries forward slashes (E:/Photos/Film), so a photo in it is "E:/Photos/Film\\Hotstack\\a.CR2" in the index and in the folder views, and everything
+    saved for a photo (edits, rating, tags) is found by that exact spelling. A path that is under no Library folder is returned as it is."""
+    here = os.path.normpath(path)
+    best = None
+    for root in roots:
+        if not root:
+            continue
+        base = os.path.normpath(root)
+        if os.path.normcase(here).startswith(os.path.normcase(base).rstrip("\\/") + os.sep) and (best is None or len(base) > len(best[0])):
+            best = (base, root)
+    if best is None:
+        return path
+    base, root = best
+    rest = here[len(base):].lstrip("\\/")
+    return (root if root.endswith(("/", "\\")) else root + "\\") + rest
+
+
 def date_folder_name(when: float) -> str:
     return datetime.fromtimestamp(when).strftime(DATE_FORMAT)
 

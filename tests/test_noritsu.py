@@ -176,7 +176,7 @@ def test_the_panel_shows_its_controls_for_this_conversion_only():
     _app()
     from photoeditor.desktop.view.negative_tool_panel import NegativeToolPanel
     panel = NegativeToolPanel()
-    assert [panel._conversion.itemData(i) for i in range(panel._conversion.count())] == ["print", "standard", "negpy056", "noritsu"]
+    assert [panel._conversion.itemData(i) for i in range(panel._conversion.count())] == ["print", "standard", "negpy056", "noritsu", "darktable"]
     m = Metering(engine="noritsu", nor_stock="portra400", nor_sat=1.2, nor_dmax_pct=98.5, nor_border=False)
     panel.set_metering(m)
     assert panel._collect() == m

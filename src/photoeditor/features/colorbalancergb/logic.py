@@ -15,7 +15,7 @@ import math
 
 import numpy as np
 
-from ..lut.strips import _POOL, _WORKERS
+from ..lut.strips import pool as _pool, workers as _workers
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------- the parameters
 SLICES = ("shadows", "midtones", "highlights", "global")
@@ -505,11 +505,11 @@ def apply_color_balance(pixels: np.ndarray, values: dict | None, use_gpu: bool =
             out[a:b] = _from_linear(_block(_to_linear(pixels[a:b]), d, lut))
 
     n = len(bounds) - 1
-    if n <= 1 or _WORKERS <= 1:
+    if n <= 1 or _workers() <= 1:
         for i in range(n):
             work(i)
     else:
-        list(_POOL.map(work, range(n)))
+        list(_pool().map(work, range(n)))
     return out
 
 

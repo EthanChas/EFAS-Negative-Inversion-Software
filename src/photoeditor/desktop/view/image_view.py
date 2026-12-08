@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QLabel, QScrollArea, QVBoxLayout, QWidget
 from ...theme.tokens import THEME
 from ...features.errormarks import logic as error_marks
 from ...features.geometry.guides import CropGuide, guide_shapes
+from ...features.loupe import logic as loupe
 from ...features.retouch.curve import smooth_path
 from .bevel_widgets import BevelPanel
 from .loading_overlay import ExportIndicator, HqIndicator
@@ -118,6 +119,12 @@ class _ImageLabel(QLabel):
         self._stroke: list[tuple[float, float]] = []
         self._painting = False
         self._hover: QPointF | None = None
+        self._loupe_on = False                       # the grain focuser: a round loupe at the cursor (Shift+L)
+        self._loupe_pos: QPointF | None = None
+        self._loupe_full: callable = lambda: False   # whether the picture shown is the photo's full resolution (the badge says)
+        self._loupe_export: callable = lambda: None  # the photo rendered at its full size with the current edit, when the grain focuser has had one made (else None)
+        self._loupe_pending: callable = lambda: False   # whether such a render is on its way
+        self._loupe_value: float | None = None
         self._drag_button = Qt.MouseButton.LeftButton
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._proof: QImage | None = None
@@ -941,7 +948,81 @@ class _ImageLabel(QLabel):
             return
         super().mousePressEvent(event)
 
+    def set_loupe(self, on: bool) -> None:
+        if on == self._loupe_on:
+            return
+        old = self._loupe_box()
+        self._loupe_on = bool(on)
+        if not on:
+            self._loupe_pos = None
+            self._loupe_value = None
+        self.update(old) if old is not None else self.update()
+
+    def _loupe_box(self) -> QRect | None:
+        """Where the glass and its badge are drawn now (to repaint when it moves)."""
+        if self._loupe_pos is None:
+            return None
+        r = loupe.RADIUS + 4
+        return QRect(round(self._loupe_pos.x() - r), round(self._loupe_pos.y() - r), round(2 * r), round(2 * r + 6 + loupe.BADGE_HEIGHT + 4))
+
+    def _loupe_move(self, pos: QPointF | None) -> None:
+        old = self._loupe_box()
+        self._loupe_pos = pos
+        new = self._loupe_box()
+        box = old if new is None else new if old is None else old.united(new)
+        if box is not None:
+            self.update(box)
+
+    def _paint_loupe(self, painter: QPainter) -> None:
+        """The glass: a circle at the cursor with the picture's own pixels at `loupe.MAGNIFICATION` screen pixels each (no smoothing, so running out of resolution looks like running out of
+        resolution), and under it the acutance of what it shows."""
+        pix = self._pixels
+        pos = self._loupe_pos
+        if pix is None or pos is None or self._scale <= 0 or pix.ndim != 3:
+            return
+        ih, iw = pix.shape[:2]
+        if not (0 <= pos.x() < iw * self._scale and 0 <= pos.y() < ih * self._scale):
+            return
+        full = bool(self._loupe_full())
+        source = pix
+        if not full:                                                    # (NegPy's export view) the photo at full size with this edit, once it has been rendered
+            big = self._loupe_export()
+            if big is not None and big.ndim == 3:
+                source, full = big, True
+        sh, sw = source.shape[:2]
+        mag = loupe.magnification(full, self.devicePixelRatioF())
+        x, y, w, h = loupe.source_window(sw, sh, pos.x() / self._scale / iw * sw, pos.y() / self._scale / ih * sh, loupe.window_side(mag))
+        patch = source[y:y + h, x:x + w, :3]
+        if patch.dtype != np.uint8:
+            patch = (patch >> 8).astype(np.uint8) if patch.dtype == np.uint16 else np.clip(patch * 255.0, 0, 255).astype(np.uint8)
+        patch = np.ascontiguousarray(patch)
+        glass = QImage(patch.data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
+        dest = QRectF(pos.x() - loupe.RADIUS, pos.y() - loupe.RADIUS, 2 * loupe.RADIUS, 2 * loupe.RADIUS)
+        painter.save()
+        clip = QPainterPath()
+        clip.addEllipse(dest)
+        painter.setClipPath(clip)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.drawImage(dest, glass)
+        painter.restore()
+        pen = QPen(QColor(255, 255, 255, 200), 1.5)
+        pen.setCosmetic(True)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(dest)
+        self._loupe_value = loupe.acutance(patch)
+        label = loupe.figure_text(self._loupe_value, full, (sw, sh), bool(self._loupe_pending()))
+        badge_w = max(192.0, painter.fontMetrics().horizontalAdvance(label) + 24.0)      # (NegPy 0.71: the plate fits its text)
+        badge = QRectF(dest.center().x() - badge_w / 2.0, dest.bottom() + 6.0, badge_w, loupe.BADGE_HEIGHT)
+        painter.setBrush(QColor(0, 0, 0, 170))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(badge, 4, 4)
+        painter.setPen(QColor(255, 255, 255, 245))
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, label)
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._loupe_on:
+            self._loupe_move(event.position())
         if self._mask_active() and not self._dragging:
             pt = self._mask_pt(event.position())
             buttons = {name for name, flag in (("left", Qt.MouseButton.LeftButton), ("right", Qt.MouseButton.RightButton)) if event.buttons() & flag}
@@ -1092,6 +1173,9 @@ class _ImageLabel(QLabel):
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
         self._hover = None
+        if self._loupe_on:
+            self._loupe_move(None)
+            self._loupe_value = None
         if self._tool is not None:
             self.update()
         if not self._dragging:
@@ -1243,6 +1327,10 @@ class _ImageLabel(QLabel):
         if (self._err_shapes or self._err_drag is not None) and (self._err_visible or self._err_tool is not None) and not self._crop_mode and self._scale > 0:
             painter = QPainter(self)
             self._paint_error_marks(painter)
+            painter.end()
+        if self._loupe_on and self._loupe_pos is not None and not self._crop_mode and self._scale > 0 and self._pixels is not None:
+            painter = QPainter(self)
+            self._paint_loupe(painter)
             painter.end()
         if not self._crop_mode or self._crop_rect_image is None or self._scale <= 0:
             return
@@ -1421,6 +1509,29 @@ class ImageView(QWidget):
     def set_peaking_overlay(self, rgba: np.ndarray | None) -> None:
         self._label.set_peaking_overlay(rgba)
 
+    def set_loupe(self, on: bool) -> None:
+        """The grain focuser (Shift+L): a loupe at the cursor showing the picture's own pixels, with an acutance figure."""
+        self._label.set_loupe(on)
+
+    def loupe_on(self) -> bool:
+        return self._label._loupe_on
+
+    def loupe_figure(self) -> float | None:
+        """The acutance last drawn in the glass (None while it is off or the cursor is away)."""
+        return self._label._loupe_value if self._label._loupe_pos is not None else None
+
+    def set_loupe_export(self, export, pending) -> None:
+        """Where the grain focuser gets the photo's full-size render and whether one is on its way (the controller's `loupe_view` and `loupe_pending`)."""
+        self._label._loupe_export = export
+        self._label._loupe_pending = pending
+
+    def loupe_repaint(self) -> None:
+        self._label.update()
+
+    def set_loupe_resolution(self, full) -> None:
+        """`full`: a function that says whether the picture shown is the photo's full resolution (the glass's badge says which)."""
+        self._label._loupe_full = full
+
     def set_zone_overlay(self, rgba: np.ndarray | None) -> None:
         self._label.set_zone_overlay(rgba)
 
@@ -1568,6 +1679,12 @@ class ImageView(QWidget):
         """Drops the crop overlay's rect directly (Clear Crop), without a
         drag - a no-op if crop mode isn't currently active."""
         self._label.set_crop_selection(None)
+
+    def follow_crop(self, rect) -> None:
+        """While the crop tool is open, moves the crop box to `rect` when the real crop has moved without a drag (a turn or a flip carries the crop with the picture):
+        the box stays on the same part of the photo."""
+        if rect is not None and self._label._crop_mode and tuple(rect) != self._label._crop_rect_image:
+            self._label.set_crop_selection(tuple(rect))
 
     def reset_crop_mode(self) -> None:
         """Forces crop mode off without needing a frame to switch to - used

@@ -1,5 +1,7 @@
+from pathlib import Path
+
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPaintEvent, QPen
+from PyQt6.QtGui import QColor, QFontMetrics, QMovie, QPainter, QPaintEvent, QPen
 from PyQt6.QtWidgets import QWidget
 
 from ...theme.tokens import THEME
@@ -13,6 +15,7 @@ _HOLE_PITCH = _FRAME_PITCH / 4
 _PX_PER_TICK = 2.0
 _DEGREES_PER_TICK = 4.0
 _SCALE = 1.1
+LOADER_GIF = Path(__file__).resolve().parents[2] / "assets" / "loader" / "film-loader.gif"      # the loading picture: a film canister pulling out a strip of film, with LOADING... under it
 
 
 class LoadingOverlay(QWidget):
@@ -28,6 +31,12 @@ class LoadingOverlay(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(_TICK_MS)
         self._timer.timeout.connect(self._advance)
+        self._movie: QMovie | None = None            # the film-loader GIF, played over the veil; the strip drawn below is only the fallback when the file is missing
+        if LOADER_GIF.is_file():
+            movie = QMovie(str(LOADER_GIF))
+            if movie.isValid() and movie.frameCount() != 0:
+                self._movie = movie
+                movie.frameChanged.connect(lambda _n: self.update() if self.isVisible() else None)
         self.hide()
 
     def _advance(self) -> None:
@@ -36,11 +45,16 @@ class LoadingOverlay(QWidget):
         self.update()
 
     def showEvent(self, event) -> None:
-        self._timer.start()
+        if self._movie is not None:
+            self._movie.start()
+        else:
+            self._timer.start()
         super().showEvent(event)
 
     def hideEvent(self, event) -> None:
         self._timer.stop()
+        if self._movie is not None:
+            self._movie.stop()
         super().hideEvent(event)
 
     def _draw_roll(self, painter: QPainter, center_x: float, center_y: float, facing: int) -> None:
@@ -103,6 +117,13 @@ class LoadingOverlay(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor(0, 0, 0, 140))
+        if self._movie is not None:
+            frame = self._movie.currentPixmap()
+            if not frame.isNull():
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                painter.drawPixmap((self.width() - frame.width()) // 2, (self.height() - frame.height()) // 2, frame)
+            painter.end()
+            return
 
         cx, cy = self.width() / 2, self.height() / 2 - 18
         left_roll, right_roll = cx - _GAP / 2 - _ROLL_R, cx + _GAP / 2 + _ROLL_R

@@ -1279,6 +1279,11 @@ class LighttableView(QWidget):
     def focus_grid(self) -> None:
         self._list.setFocus()
 
+    def set_search(self, text: str) -> None:
+        """Type a search into the search box (the Maps view's "go to collection" does)."""
+        self._search.setText(text)
+        self._search.setFocus()
+
     def search_has_focus(self) -> bool:
         return self._search.hasFocus()
 

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, Qt
-from PyQt6.QtGui import QGuiApplication, QImage, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 
 from ...theme import runtime
@@ -108,3 +108,31 @@ def for_title(title: str, size: int = 16, colour: str | None = None) -> QPixmap:
 
 def for_tab(key: str, size: int = 18, colour: str | None = None) -> QPixmap:
     return pixmap(BY_TAB.get(key), size, colour)
+
+
+def _symbols_dir() -> Path:
+    """The `symbols` folder, where EFAS's PNG icons live (Coding Standard, "EFAS icons"): beside `src` when run from the project, beside the `photoeditor` package in a packaged build."""
+    here = Path(__file__).resolve()
+    for folder in (here.parents[4] / "symbols", here.parents[2] / "symbols"):
+        if folder.is_dir():
+            return folder
+    return here.parents[4] / "symbols"
+
+
+def file_icon(name: str, size: int = 20) -> QIcon:
+    """An icon made from a PNG file in the symbols folder, never drawn: `<name>.png` has a dark glyph for a light theme, `<name>-light.png` a light glyph for a dark one (a theme's own
+    `<name>.png` in its icons folder wins). The picture is read from the file, reduced smoothly to `size` points at the screen's pixel ratio and kept; an empty icon when the file is missing."""
+    dark_theme = QColor(THEME.text_primary).lightness() > 128
+    ratio = _ratio()
+    key = ("png", name, size, dark_theme, ratio, THEME.icons_dir)
+    if key not in _cache:
+        own = _theme_file(name)
+        path = own if own is not None and own.suffix == ".png" else _symbols_dir() / f"{name}{'-light' if dark_theme else ''}.png"
+        picture = QImage(str(path))
+        if not picture.isNull():
+            side = round(size * ratio)
+            picture = picture.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            picture.setDevicePixelRatio(ratio)
+        _cache[key] = picture
+    image = _cache[key]
+    return QIcon() if image.isNull() else QIcon(QPixmap.fromImage(image))

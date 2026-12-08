@@ -89,6 +89,9 @@ export writes every one of them, with what it does, as a starting point; `var(--
 |---|---|---|
 | `--changed-star` | a colour | The mark beside a module with something changed. Default: #e5484d. |
 | `--changed-mark` | star / dot / bar | What that mark is: star, dot or bar. Default: star. |
+| `--module-header-bg` | #rrggbb | The band behind a module's name (the modern look). Default: the window colour. |
+| `--module-arrow-side` | left / right | Which end of a module's title bar the open and close arrow is at. Default: left. |
+| `--module-icons` | on / off | Whether a module's title bar shows its picture. Default: on. |
 | `--module-slide-ms` | 0 to 1000 ms | How long a module takes to open or shut (0 for none). Default: 180. |
 
 **Dropdowns**
@@ -120,6 +123,8 @@ export writes every one of them, with what it does, as a starting point; `var(--
 | `--layout-side-panels` | left / right | Which side of the picture the column of panels is on; the modules go on the other (left or right). Default: left. |
 | `--layout-tool-rail` | left / right | Which side of the modules their tab rail is on (left or right). Default: left. |
 | `--layout-filmstrip` | bottom / top / hidden | Where the filmstrip of the folder's photos is (bottom, top or hidden). Default: bottom. |
+| `--layout-modules` | tabs / stacked | tabs: the modules are in tabs chosen on the rail; stacked: no rail, every tab's modules listed one under another in a single column (as in Lightroom). Default: tabs. |
+| `--layout-view-names` | efas / lightroom | What the buttons at the top right are called: efas (Workbench, Editor) or lightroom (Library, Develop, Map, Slideshow). Default: efas. |
 | `--layout-left-width` | 0 to 800 px | The width of the column of panels when a theme is put in force (0 leaves it as you set it). Default: 0. |
 | `--layout-sidebar-width` | 0 to 800 px | The width of the modules when a theme is put in force (0 leaves it as you set it). Default: 0. |
 
@@ -158,6 +163,8 @@ A theme can also arrange the window. These are the `Layout` settings in the tabl
 - `--layout-side-panels: right` puts the column of panels on the right of the picture and the modules on the left.
 - `--layout-tool-rail: right` puts the tab rail on the other side of the modules.
 - `--layout-filmstrip`: `bottom`, `top` or `hidden`.
+- `--layout-modules: stacked` takes the rail away and lists every tab's modules in one column, one tab under another, in the order `--layout-tool-tabs` gives (a tab key then takes the column to that tab; `tabs` is the usual rail). `--layout-view-names: lightroom` calls the views Library and Develop, in Lightroom's order.
+- `--module-arrow-side: right` and `--module-icons: off` give a module's title bar Lightroom's look: the arrow at the right end, no picture.
 - `--layout-left-width` and `--layout-sidebar-width`: how wide the two sides are when the theme is applied (0 leaves the widths as you dragged them).
 
 ```css
@@ -182,3 +189,9 @@ While the program loads, a small screen plays the logo and the program's name, l
 panel opens into a wide one, and the name is typed out from the sound's pulses, each line starting on one. It runs in a process of its own, so it keeps moving while the program loads and
 does not slow the start down, and it leaves, fading, when the program is ready. Settings > General turns the screen and its sound on and off; a theme sets its colours (`--splash-bg` and
 the others in the table above). To use another sound, the timings in `photoeditor/splash_process.py` (`PULSES`, `HIT_MS`, `LINE_STARTS`, `END_MS`) are where its hit and pulses go.
+
+## The themes that come with EFAS, and the first-run window
+
+Besides the built-in looks, two themes come with the program as theme files (`assets/themes/<name>/theme.css`, the same format as above, so they are also examples to start from): **NegPy**, flat dark slate with a muted red accent and the rail of tabs; and **Lightroom**, dark grey like Lightroom Classic's Develop module: Presets, Snapshots and History on the left, one column of panels on the right (`--layout-modules: stacked`, with the arrow at the right end of each title bar), the filmstrip below, and Library, Develop, Map, Slideshow and Classroom at the top right. Lightroom's greys are matched by eye from its default dark interface, not sampled from it, so each colour is in the file to change. They cannot be removed; Settings > Themes lists them with the others.
+
+The first time EFAS starts, with no settings saved yet, a window asks **which of these programs you are coming from**: Lightroom, NegPy or none of these. **Next** puts that look in force (the same as choosing it in Settings > Themes and pressing Apply) and **Skip** keeps EFAS as it is; it is asked once. **Settings > Choose a Look from Another Program...** opens it again. Starting EFAS with the environment variable `EFAS_FORCE_WELCOME` set asks it on every start.

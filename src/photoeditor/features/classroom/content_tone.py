@@ -452,4 +452,23 @@ CAREFUL: It is slow. With a graphics card it follows the slider; on the processo
 
 It works in linear light, after Sharpening and Grain Sharpening, and does nothing while the four speeds, the sharpness and the luminance threshold are all 0. See [[sharpening-module]] and [[grain-sharpening-module]] for the simpler tools, and [[detail-overview]] for the whole picture.
 """, keywords=("diffuse or sharpen", "diffuse", "deconvolution", "deblur", "sharpen", "blur", "bloom", "dehaze", "denoise", "inpaint", "watercolor", "darktable", "wavelet", "lens blur"), module="Diffuse or Sharpen", see=("sharpening-module", "grain-sharpening-module", "detail-overview")),
+
+    Lesson("contrast-equalizer-module", "detail", "Contrast Equalizer", "Understand darktable's contrast equalizer: curves that set the contrast, sharpness and noise of each size of detail.",
+           r"""
+**Contrast Equalizer** is darktable's equalizer for detail, the way an audio equalizer sets a gain for each pitch. Instead of one slider for "sharpness", it has a **curve** for each kind of change, and the left of a curve is the coarse detail (large shapes, local contrast) while the right is the finest detail (grain, texture).
+
+## How it works
+
+The picture is cut into bands of detail by a wavelet that does not smear across edges. Each band is given back multiplied by the value of the curve at that band's size, so lifting a curve at one place gives only that size of detail more contrast. The **curve** menu chooses which of five curves you edit: **luma** and **chroma** (more or less contrast in the brightness and in the colour), **edges** (how strictly an edge is kept apart), and **luma noise** and **chroma noise** (detail below the curve is dropped, so these take out noise).
+
+A curve on the middle line does nothing. Drag a point up to boost, down to soften. **Mix** pushes every point further from (above 1) or back toward (below 1) the middle, so you can set a shape with the points and then choose how much of it to use.
+
+## The presets
+
+In the Presets menu: *coarse*, *sharpen*, *bloom*, *clarity* and nine *deblur* presets for a blurry capture (large, medium and fine blur at three strengths). Try *clarity* for local contrast, or a *deblur* one on a soft scan, and compare at 100%. The three denoise presets of darktable are not included.
+
+CAREFUL: It is a heavy module. With a graphics card (Settings > Graphics card) a preview takes a tenth of a second and a 24 megapixel export a couple of seconds, and a point follows the mouse. Without one it takes seconds on a preview and about three minutes on a 24 megapixel export, so the picture is made when you let go of a point, not while you drag. The preview has fewer fine bands than the full picture, so the export is not exactly what the preview shows.
+
+It works on the whole picture, after Grain Sharpening and before Diffuse or Sharpen, and does nothing while the curves are flat. See [[diffuse-or-sharpen-module]] and [[sharpening-module]] for the other detail tools, and [[detail-overview]] for the whole picture.
+""", keywords=("contrast equalizer", "equalizer", "atrous", "wavelet", "clarity", "local contrast", "deblur", "bloom", "coarse", "darktable", "denoise", "bands"), module="Contrast Equalizer", see=("diffuse-or-sharpen-module", "sharpening-module", "detail-overview")),
 ]

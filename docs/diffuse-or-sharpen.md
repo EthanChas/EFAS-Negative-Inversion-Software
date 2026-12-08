@@ -16,8 +16,12 @@ The picture is cut into wavelet scales (a B-spline decomposition, as the contras
 * The module does nothing while the four speeds, the sharpness and the luminance threshold are all 0 (darktable's defaults).
 * It works on the whole picture before the crop, after Sharpening and Grain Sharpening, and keeps the picture at 8 bits from there. Like every module it has the **Mask** box, an on/off light, **copies** (multiple instances), its own presets and a place in the history.
 
+## Big pictures (HQ and Export)
+
+The presets with a very large radius (**dehaze**, **local contrast**, the fast **sharpness**: radii of hundreds of pixels) cannot be held on the card whole at full size, and cut into strips they would be nearly all overlap, so they used to fall to the processor and take minutes for one HQ render or one export. On a picture of more than 8 megapixels with such a preset, the coarse work is now done on a copy of about 6 megapixels (the radius means the same on the picture) and what it did, in linear light, is enlarged smoothly and added to the full picture, so the fine detail is the original's. This is how the editing preview already works (it is a smaller picture too), so HQ and the export now match what you saw on screen: measured against the preview, the correction of *local contrast* correlates at 0.97 (fast) and 0.95 (normal). The presets with a small radius (lens deblur, sharpen demosaicing, sharpness normal and strong, surface blur) are still done on the whole picture at full size, on the card, in strips: *lens deblur / hard* (24 iterations) used to be turned away from the card at 24 megapixels and now runs on it in about nine seconds.
+
 ## The presets
 
 The module's Presets menu lists darktable's (less its denoise and artistic effects presets, which are left out): **lens deblur** (soft, medium, hard), **dehaze** (default, extra contrast), **surface blur**, **sharpen demosaicing** (no AA filter, AA filter), **local contrast** (normal, fine, fast), **inpaint highlights**, and **sharpness** (fast, normal, strong). Applying one is one undoable step and sets every control of the module.
 
-Code: `features/diffuse/logic.py`, `desktop/view/diffuse_panel.py`, `tests/test_diffuse_logic.py`.
+Code: `features/diffuse/logic.py` (`_diffuse_reduced` for the big pictures), `features/gpu/diffuse.py`, `desktop/view/diffuse_panel.py`, `tests/test_diffuse_logic.py`, `tests/test_diffuse_big_pictures.py`.

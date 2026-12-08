@@ -1,4 +1,4 @@
-from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, pyqtProperty, pyqtSignal
 from PyQt6.QtGui import QAction, QActionGroup, QColor, QLinearGradient, QPainter, QPaintEvent, QPen
 from PyQt6.QtWidgets import (
     QAbstractSpinBox, QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
@@ -145,6 +145,11 @@ class _CollapsibleHeader(QWidget):
             button.hide()
             row.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
 
+        self.mini_button = CaptionButton("png:hist-mini")      # (the histogram panel only: turns it into a mini histogram on the picture when it is shut; an icon from the symbols folder)
+        self.mini_button.setCheckable(True)
+        self.mini_button.hide()
+        row.addWidget(self.mini_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
         self.help_button = CaptionButton("help")
         row.addWidget(self.help_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -157,7 +162,7 @@ class _CollapsibleHeader(QWidget):
         """The icon file for this module's title, in the theme's colour; no icon (and no gap) for a title that has none."""
         pix = panel_icons.for_title(self._title, 16, THEME.text_primary)
         self._icon_label.setPixmap(pix)
-        self._icon_label.setVisible(not pix.isNull())
+        self._icon_label.setVisible(not pix.isNull() and THEME.get("module_icons") != "off")
 
     _MARKS = {"star": "*", "dot": "●", "bar": "|"}
 
@@ -172,6 +177,14 @@ class _CollapsibleHeader(QWidget):
         if hasattr(self, "_icon_label"):
             self._set_margins()
             self._show_icon()
+        if hasattr(self, "_row") and self.arrow_button is not None:
+            at_right = THEME.get("module_arrow_side") == "right"
+            if (self._row.indexOf(self.arrow_button) == self._row.count() - 1) != at_right:     # the arrow goes to the other end of the bar
+                self._row.removeWidget(self.arrow_button)
+                if at_right:
+                    self._row.addWidget(self.arrow_button, 0, Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    self._row.insertWidget(0, self.arrow_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def enterEvent(self, event) -> None:
         self._hovered = True
@@ -201,6 +214,7 @@ class _CollapsibleHeader(QWidget):
         colours = STYLE.gradient(self._title)
         if THEME.style == "modern":
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.fillRect(self.rect(), QColor(THEME.get("module_header_bg")))
             if self._hovered and self.cursor().shape() == Qt.CursorShape.PointingHandCursor:
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(THEME.bg_hover))
@@ -254,6 +268,22 @@ class _CollapsibleHeader(QWidget):
         super().mousePressEvent(event)
 
 
+class ShutSlot(QWidget):
+    """The strip between a panel's header and its body: no height until something (the histogram's mini graph) needs room while the panel is shut; its height is animated."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setFixedHeight(0)
+
+    def _get_slot_height(self) -> int:
+        return self.height()
+
+    def _set_slot_height(self, value: int) -> None:
+        self.setFixedHeight(max(0, int(value)))
+
+    slot_height = pyqtProperty(int, _get_slot_height, _set_slot_height)
+
+
 class CollapsiblePanel(BevelPanel):
     """A raised-bevel "mini application window" (EthanDailyClocker's
     MiniAppPanel look) whose body slides open/closed under its header -
@@ -286,6 +316,9 @@ class CollapsiblePanel(BevelPanel):
             self._header.clicked.connect(self.toggle)
         self._header.help_button.clicked.connect(self._show_help)
         self.layout().addWidget(self._header)
+
+        self._shut_slot = ShutSlot()           # a strip under the header that is as high as the panel's shut-form picture needs (the mini histogram); no height unless one is asked for
+        self.layout().addWidget(self._shut_slot)
 
         self._body_container = QWidget()      # what slides (its height is what opens and shuts); the controls keep their full size inside it
         clip_layout = QVBoxLayout(self._body_container)
@@ -345,6 +378,24 @@ class CollapsiblePanel(BevelPanel):
 
     def is_changed(self) -> bool:
         return not self._header.changed_star.isHidden()
+
+    def shut_slot(self) -> "ShutSlot":
+        return self._shut_slot
+
+    def enable_mini_button(self, tip: str) -> CaptionButton:
+        """Show the little histogram icon in the header, just left of the "?": a checkable button (the owner says what it does)."""
+        button = self._header.mini_button
+        button.setToolTip(tip)
+        button.show()
+        return button
+
+    def is_open(self) -> bool:
+        """Whether the panel is open (not shut to its title)."""
+        return bool(self._expanded)
+
+    def header_rect(self):
+        """The header bar's rectangle in the panel's own coordinates."""
+        return self._header.geometry()
 
     def enable_quick_button(self) -> CaptionButton:
         """Show the star in the header: it puts this module on the Favorites tab, or takes it off."""
@@ -442,6 +493,10 @@ class CollapsiblePanel(BevelPanel):
 
     def is_pinned(self) -> bool:
         return self._pinned
+
+    def pin(self) -> None:
+        """Count the panel as opened by the person: with hover-open on it then stays open until it is clicked shut, instead of closing when the pointer leaves (the histogram is not a module)."""
+        self._pinned = True
 
     def _on_hover_mode(self, on: bool) -> None:
         """Turning hover-open on: whatever is open now was opened by the person, so it stays open until clicked."""

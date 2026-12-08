@@ -50,6 +50,32 @@ def themes_folder() -> str:
     return os.path.join(app_data_dir(), THEMES_DIR)
 
 
+BUNDLED_PREFIX = "bundled:"
+
+
+def bundled_folder() -> str:
+    """The themes that come with the program (a folder each, like a theme folder a person imports: assets/themes/<name>/theme.css)."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "themes")
+
+
+def bundled_specs() -> list[ThemeSpec]:
+    """The themes that come with the program as files: NegPy, Lightroom. They are offered beside the built-in ones, are named "bundled:<folder>", and cannot be removed."""
+    folder = bundled_folder()
+    out: list[ThemeSpec] = []
+    try:
+        names = sorted(os.listdir(folder), key=str.lower)
+    except OSError:
+        return out
+    for name in names:
+        path = os.path.join(folder, name)
+        if not os.path.isfile(os.path.join(path, cssfile.FOLDER_FILE)):
+            continue
+        spec, errors, _warnings = cssfile.load(path)
+        if spec is not None and not errors:
+            out.append(dataclasses.replace(spec, id=BUNDLED_PREFIX + name))
+    return out
+
+
 def user_specs() -> list[ThemeSpec]:
     """The themes found in the themes folder, by file name; a file that does not parse is left out (the Settings page reports it when it is imported)."""
     folder = themes_folder()
@@ -69,13 +95,15 @@ def user_specs() -> list[ThemeSpec]:
 
 
 def all_specs() -> list[ThemeSpec]:
-    return [*BUILTIN, *user_specs()]
+    return [*BUILTIN, *bundled_specs(), *user_specs()]
 
 
 def find(theme_id: str) -> ThemeSpec | None:
     for spec in BUILTIN:
         if spec.id == theme_id:
             return spec
+    if theme_id.startswith(BUNDLED_PREFIX):
+        return next((spec for spec in bundled_specs() if spec.id == theme_id), None)
     if theme_id.startswith(USER_PREFIX):
         path = os.path.join(themes_folder(), os.path.basename(theme_id[len(USER_PREFIX):]))
         if os.path.isfile(path) or os.path.isfile(os.path.join(path, cssfile.FOLDER_FILE)):

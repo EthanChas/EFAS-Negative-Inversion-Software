@@ -15,7 +15,7 @@ import math
 
 import numpy as np
 
-from ..lut.strips import _POOL
+from ..lut.strips import pool as _pool
 
 KEYS = ("dif_iterations", "dif_radius_center", "dif_radius", "dif_first", "dif_second", "dif_third", "dif_fourth",
         "dif_aniso_first", "dif_aniso_second", "dif_aniso_third", "dif_aniso_fourth",
@@ -34,6 +34,9 @@ MAX_NUM_SCALES = 10
 B_SPLINE_SIGMA = 1.0553651328015339
 KAPPA = 0.25                # the discretisation of the PDE: 0.25 for a spatial step of 1
 ISOTROPE, ISOPHOTE, GRADIENT = 0, 1, 2
+REDUCE_MIN_PIXELS = 8_000_000   # a picture bigger than this ...
+REDUCE_MIN_SCALES = 8           # ... diffused with radii this large (a few hundred pixels and more: dehaze, local contrast) cannot be held on the card or done on the processor in a useful time ...
+REDUCED_PIXELS = 6_000_000      # ... so those coarse scales are worked on a copy of about this many pixels and the change is put back on the full picture (see _diffuse_reduced)
 _BUDGET = 150_000_000       # floats (about 600 MB) a single pass may hold across its buffers before the picture is cut into strips
 _NEUTRAL = ("dif_first", "dif_second", "dif_third", "dif_fourth", "dif_sharpness", "dif_threshold")
 
@@ -112,7 +115,7 @@ def _map_rows(fn, height: int, width: int) -> None:
     if len(blocks) == 1:
         fn(*blocks[0])
     else:
-        list(_POOL.map(lambda b: fn(*b), blocks))
+        list(_pool().map(lambda b: fn(*b), blocks))
 
 
 _W5 = np.float32(1.0 / 16.0), np.float32(4.0 / 16.0), np.float32(6.0 / 16.0), np.float32(4.0 / 16.0), np.float32(1.0 / 16.0)
@@ -313,6 +316,8 @@ def apply_diffuse(pixels: np.ndarray, values: dict | None, zoom: float = 1.0, us
             return on_card
     scales = scales_for(full, zoom)
     h, w = pixels.shape[:2]
+    if h * w > REDUCE_MIN_PIXELS and scales >= REDUCE_MIN_SCALES:
+        return _diffuse_reduced(pixels, full, zoom, use_gpu)
     per_pixel = 3 * (scales + 7)                    # the high-frequency layer of each scale, plus the working copies
     rows = max(64, _BUDGET // max(1, w * per_pixel))
     if rows >= h:
@@ -327,6 +332,27 @@ def apply_diffuse(pixels: np.ndarray, values: dict | None, zoom: float = 1.0, us
         done = _from_linear(_process_linear(_to_linear(pixels[r0:r1]), full, zoom))
         out[y:y1] = done[y - r0: y - r0 + (y1 - y)]
         y = y1
+    return out
+
+
+def _diffuse_reduced(pixels: np.ndarray, full: dict, zoom: float, use_gpu: bool) -> np.ndarray:
+    """A big picture and a big radius (dehaze, local contrast, the fast sharpness: radii of hundreds of pixels). Held whole on the card that is gigabytes, and strips would be nearly all overlap;
+    on the processor it is many minutes for one preview of the full picture (HQ) or one export. The change such a preset makes is made of coarse scales, which a smaller copy shows just as well:
+    the copy is diffused (its `zoom` is the reduction, so the radius means the same on the picture), what that did to it, in linear light, is enlarged smoothly and added to the full picture.
+    The fine detail of the full picture is left exactly as it was."""
+    import cv2
+
+    h, w = pixels.shape[:2]
+    factor = max(1.0, (h * w / REDUCED_PIXELS) ** 0.5)
+    size = (max(1, int(round(w / factor))), max(1, int(round(h / factor))))
+    small = cv2.resize(pixels, size, interpolation=cv2.INTER_AREA)
+    done = apply_diffuse(small, full, zoom * (w / size[0]), use_gpu)
+    change = _to_linear(done) - _to_linear(small)
+    change = cv2.resize(change, (w, h), interpolation=cv2.INTER_CUBIC)
+    out = np.empty_like(pixels)
+    for a in range(0, h, 512):
+        b = min(h, a + 512)
+        out[a:b] = _from_linear(np.maximum(_to_linear(pixels[a:b]) + change[a:b], 0.0))
     return out
 
 

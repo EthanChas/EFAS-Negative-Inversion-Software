@@ -78,6 +78,7 @@ class SliderRow(QWidget):
         self.label_text = label
         name = QLabel(label)
         name.setFixedWidth(label_width)
+        self._name_label = name
         row.addWidget(name)
 
         self._updating = False
@@ -123,6 +124,11 @@ class SliderRow(QWidget):
     def set_suffix(self, text: str) -> None:
         """Units shown after the number in the box (" px", " EV", "%")."""
         self._spin.setSuffix(text)
+
+    def set_label(self, text: str) -> None:
+        """Change the words in front of the slider."""
+        self.label_text = text
+        self._name_label.setText(text)
 
     def value(self) -> float:
         return self._spin.value()

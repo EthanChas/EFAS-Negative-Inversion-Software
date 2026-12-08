@@ -364,6 +364,27 @@ class HistogramPanel(BevelPanel):
         out = density[idx - 1] + t * (density[idx] - density[idx - 1])
         return np.where((levels >= rising[0]) & (levels <= rising[-1]), out, np.nan)
 
+    @staticmethod
+    def _line_points(curve, density, levels) -> list[tuple[float, float]]:
+        """The line of one colour as (print level, density) points, ends included. Between its black and its white level that is the density at each level; but the table is flat at both
+        ends (every density below some point prints as the same black, every density above another as the same white), so the line goes straight up from the bottom of the graph at its
+        black level to where it leaves the flat, and from where it reaches its white level straight up to the top. Without that the line seems to start and stop in mid-air, and differently
+        for each colour, because the colours have a different black and white (the orange mask)."""
+        rising = np.maximum.accumulate(np.asarray(curve, dtype=float))
+        density = np.asarray(density, dtype=float)
+        at = HistogramPanel._density_at_levels(curve, density, levels)
+        middle = [(float(level), float(d)) for level, d in zip(levels, at) if not np.isnan(d)]
+        low, high = float(rising[0]), float(rising[-1])
+        if not middle or high - low < 1.0:
+            return middle
+        flat = 0.02                                                     # (a level: the table is flat to within this)
+        middle = [(level, d) for level, d in middle if low + flat < level < high - flat]      # (a level at the black or white itself is on the flat, which the two ends below draw)
+        leaves = int(np.searchsorted(rising, low + flat, side="right"))   # the first density that prints above the black level
+        reaches = int(np.searchsorted(rising, high - flat, side="left"))  # the first density that prints as the white level
+        head = [(low, float(density[0])), (low, float(density[max(leaves - 1, 0)]))]
+        tail = [(high, float(density[reaches])), (high, float(density[-1]))]
+        return head + middle + tail
+
     def _draw_curve_overlay(self, painter: QPainter, rect: QRect) -> None:
         """The conversion's paper curve drawn over the histogram, on the histogram's own axis (the print's level, along the bottom) with the negative's density on a scale of its own down the
         right: at each print level, the density of negative that prints as it (the curve of features/negative/curveview.py turned on its side). The scale runs over the density the picture really
@@ -398,16 +419,10 @@ class HistogramPanel(BevelPanel):
         mean_curve = curves.mean(axis=0)
         lines = [(THEME.channel_red, curves[0]), (THEME.channel_green, curves[1]), (THEME.channel_blue, curves[2])] if self._mode == "color" else [(THEME.accent_primary, mean_curve)]
         for colour, curve in lines:
-            at = self._density_at_levels(curve, density, levels)
             path = QPainterPath()
-            started = False
-            for level, dens in zip(levels, at):
-                if np.isnan(dens):
-                    started = False
-                    continue
+            for n, (level, dens) in enumerate(self._line_points(curve, density, levels)):
                 point = QPointF(self._x_for_value(rect, level), y_of(dens))
-                path.lineTo(point) if started else path.moveTo(point)
-                started = True
+                path.lineTo(point) if n else path.moveTo(point)
             painter.setPen(QPen(QColor(0, 0, 0, 170), 3.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))      # (a dark edge, so the line shows on the bright fill too)
             painter.drawPath(path)
             painter.setPen(QPen(QColor(colour), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))

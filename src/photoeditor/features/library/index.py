@@ -27,11 +27,15 @@ CREATE TABLE IF NOT EXISTS images (
     aperture REAL NOT NULL DEFAULT 0,
     shutter TEXT NOT NULL DEFAULT '',
     width INTEGER NOT NULL DEFAULT 0,
-    height INTEGER NOT NULL DEFAULT 0
+    height INTEGER NOT NULL DEFAULT 0,
+    lat REAL,                    -- never filled: a camera's own GPS block is discarded (a digital camera records where the scan was made, not where the frame was shot)
+    lon REAL,
+    ele REAL,
+    gps_read INTEGER NOT NULL DEFAULT 0   -- kept so older indexes still open; always 1
 )
 """
 _COLUMNS = ("path", "folder", "name", "ext", "size", "mtime_ns", "taken", "taken_exif", "make", "model", "camera", "lens", "iso", "focal",
-            "aperture", "shutter", "width", "height")
+            "aperture", "shutter", "width", "height", "lat", "lon", "ele", "gps_read")
 _SKIP_DIRS = {"$recycle.bin", "system volume information", "__pycache__", "lost+found"}
 
 
@@ -44,7 +48,13 @@ def connect(db_path: str | None = None) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     conn = sqlite3.connect(path)
     conn.execute(_SCHEMA)
+    have = {row[1] for row in conn.execute("PRAGMA table_info(images)")}
+    for column, sql_type in (("lat", "REAL"), ("lon", "REAL"), ("ele", "REAL"), ("gps_read", "INTEGER NOT NULL DEFAULT 0")):
+        if column not in have:       # an index made before the Maps view
+            conn.execute(f"ALTER TABLE images ADD COLUMN {column} {sql_type}")
     conn.execute("CREATE INDEX IF NOT EXISTS images_folder ON images(folder)")
+    conn.execute("UPDATE images SET lat = NULL, lon = NULL, ele = NULL, gps_read = 1 WHERE lat IS NOT NULL OR lon IS NOT NULL OR ele IS NOT NULL OR gps_read = 0")      # (places an older index took from the files are discarded)
+    conn.commit()
     return conn
 
 
@@ -112,7 +122,7 @@ def read_record(path: str, size: int | None = None, mtime_ns: int | None = None)
     rec = {
         "path": path, "folder": os.path.dirname(path), "name": name, "ext": ext.lower().lstrip("."), "size": int(size), "mtime_ns": int(mtime_ns),
         "taken": datetime.fromtimestamp(mtime_ns / 1e9).strftime("%Y-%m-%d %H:%M:%S"), "taken_exif": 0, "make": "", "model": "", "camera": "",
-        "lens": "", "iso": 0, "focal": 0.0, "aperture": 0.0, "shutter": "", "width": 0, "height": 0,
+        "lens": "", "iso": 0, "focal": 0.0, "aperture": 0.0, "shutter": "", "width": 0, "height": 0, "lat": None, "lon": None, "ele": None, "gps_read": 0,
     }
     try:
         from PIL import Image
@@ -134,6 +144,7 @@ def read_record(path: str, size: int | None = None, mtime_ns: int | None = None)
             rec["focal"] = round(_num(sub.get(37386)), 1)
             rec["aperture"] = round(_num(sub.get(33437)), 1)
             rec["shutter"] = _shutter(_num(sub.get(33434)))
+            rec["gps_read"] = 1       # (the file's GPS block is deliberately not read: see the schema)
     except Exception:
         pass
     return rec

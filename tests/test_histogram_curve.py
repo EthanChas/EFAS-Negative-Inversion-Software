@@ -119,3 +119,43 @@ _SCRIPT = textwrap.dedent(r"""
 def test_the_panel_draws_the_curve_view_for_every_conversion():
     r = subprocess.run([sys.executable, "-c", _SCRIPT], env={**os.environ, "PYTHONPATH": SRC}, capture_output=True, text=True, timeout=300)
     assert r.returncode == 0 and "OK histogram curve" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def test_a_line_goes_through_the_flat_ends_of_its_curve_so_it_does_not_start_or_stop_in_mid_air():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from photoeditor.desktop.view.histogram_panel import HistogramPanel
+
+    density = np.linspace(0.0, cv.D_MAX, cv.POINTS)
+    levels = np.arange(256, dtype=float)
+    # black below a density of 1, a ramp up to a density of 2, white above: the paper's flat ends
+    curve = np.interp(density, [0.0, 1.0, 2.0, cv.D_MAX], [40.0, 40.0, 200.0, 200.0])
+    pts = HistogramPanel._line_points(curve, density, levels)
+    assert pts[0] == (40.0, 0.0), "it starts at the bottom of the graph, at its black level"
+    assert pts[1][0] == 40.0 and 0.95 <= pts[1][1] <= 1.05, "straight up as far as the density where the paper leaves black"
+    assert pts[-1] == (200.0, cv.D_MAX) and pts[-2][0] == 200.0 and 1.95 <= pts[-2][1] <= 2.05, "and straight up from where it reaches white to the top"
+    middle = pts[2:-2]
+    assert all(40.0 <= x <= 200.0 for x, _d in middle) and all(b[1] >= a[1] - 1e-9 and b[0] >= a[0] for a, b in zip(pts, pts[1:])), "never back down or to the left"
+    # two colours with another black and white (an orange mask) start and stop at their own levels, but both with the vertical ends
+    other = np.interp(density, [0.0, 1.5, 2.5, cv.D_MAX], [22.0, 22.0, 215.0, 215.0])
+    pts2 = HistogramPanel._line_points(other, density, levels)
+    assert pts2[0] == (22.0, 0.0) and pts2[-1] == (215.0, cv.D_MAX)
+    # a table that does not move at all is not given ends to draw
+    flat = np.full(cv.POINTS, 100.0)
+    assert HistogramPanel._line_points(flat, density, levels) == [(100.0, 0.0)], "just the one point it has"
+
+
+def test_a_scans_codes_are_turned_back_into_light_with_the_curve_that_encoded_them():
+    """The density chart used to read every scan's codes as linear light: an sRGB code for a density of 1.0 showed as 0.46. It now uses the Print Engine's own code-to-density table."""
+    for transfer in ("srgb", "bt709", "linear"):
+        table = pe.density_table(np.uint8, transfer)
+        code = int(np.argmin(np.abs(table - 1.0)))
+        codes = np.full((20, 20, 3), code, np.uint8)
+        lut = np.tile(np.arange(256, dtype=np.float32), (3, 1))
+        data = cv.build(codes, lut, False, pe.DENSITY_SCALE, transfer)
+        assert abs(data["range"][0] - float(table[code])) < 0.01 and abs(data["range"][0] - 1.0) < 0.02, (transfer, data["range"])
+        assert abs((int(np.argmax(data["hist"][3])) + 0.5) / cv.BINS * cv.D_MAX - 1.0) < 0.03, transfer
+        i1 = int(np.searchsorted(data["density"], 1.0))
+        assert abs(float(data["curve"][0][i1]) - code) <= 1.0, (transfer, "the curve is read at the code that has this density")
+    srgb_code = int(np.argmin(np.abs(pe.density_table(np.uint8, "srgb") - 1.0)))
+    wrong = cv.build(np.full((20, 20, 3), srgb_code, np.uint8), np.tile(np.arange(256, dtype=np.float32), (3, 1)), False, pe.DENSITY_SCALE, "linear")
+    assert wrong["range"][0] < 0.6, "the same code read as linear light is the old, wrong reading (0.46)"

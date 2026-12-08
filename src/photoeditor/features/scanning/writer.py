@@ -9,6 +9,7 @@ import numpy as np
 
 from ..tether import naming
 from .result import ScanResult
+from ..safefile import replace_file, safe_unlink
 
 SOFTWARE = "EFAS Negative Inversion Software (Scan tab)"
 
@@ -70,10 +71,10 @@ def write_scan(result: ScanResult, folder: str, prefix: str, note: str = "") -> 
     try:
         tifffile.imwrite(tmp, data, photometric="rgb", extrasamples=["unspecified"] if ir_written else None, compression="zlib", software=SOFTWARE, description=description,
                          metadata=None, datetime=True, resolution=(result.dpi, result.dpi), resolutionunit="inch", extratags=tags)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except (OSError, ValueError) as exc:
         try:
-            os.remove(tmp)
+            safe_unlink(tmp)
         except OSError:
             pass
         raise WriteError(f"The scan could not be saved ({exc}).") from exc

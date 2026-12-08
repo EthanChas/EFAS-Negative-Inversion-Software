@@ -1,6 +1,13 @@
 """Flat-field (illumination falloff) correction - numpy + OpenCV, no Qt/UI imports."""
 
+import os
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
+
+from ..lut import strips
+
+_BANDS = max(1, min(8, os.cpu_count() or 1))
 
 _GAMMA = 2.2
 _GAIN_MIN = 0.25
@@ -108,12 +115,24 @@ def apply_flatfield(pixels: np.ndarray, gain: np.ndarray) -> np.ndarray:
     h, w = pixels.shape[:2]
     if gain.shape[:2] != (h, w):
         gain = cv2.resize(gain, (w, h), interpolation=cv2.INTER_LINEAR)
-    lin = _to_linear(pixels)
-    lin *= gain
-    np.clip(lin, 0.0, 1.0, out=lin)
-    out = np.power(lin, np.float32(1.0 / _GAMMA))
-    if pixels.dtype == np.uint16:
-        out *= np.float32(65535.0)
-        return (out + np.float32(0.5)).astype(np.uint16)
-    out *= np.float32(255.0)
-    return (out + np.float32(0.5)).astype(np.uint8)
+    wide = pixels.dtype == np.uint16
+    result = np.empty(pixels.shape, dtype=pixels.dtype)
+    top = np.float32(65535.0 if wide else 255.0)
+
+    def band(y0: int, y1: int) -> None:
+        lin = _to_linear(pixels[y0:y1])
+        lin *= gain[y0:y1]
+        np.clip(lin, 0.0, 1.0, out=lin)
+        out = np.power(lin, np.float32(1.0 / _GAMMA))
+        out *= top
+        result[y0:y1] = (out + np.float32(0.5)).astype(result.dtype)
+
+    # the bands are independent (every step is per pixel), so a big scan is worked on by several threads at once: the same numbers, sooner
+    step = max(64, -(-h // (min(_BANDS, strips.workers()))))
+    spans = [(y, min(y + step, h)) for y in range(0, h, step)]
+    if len(spans) < 2 or h * w < (1 << 22):
+        band(0, h)
+    else:
+        with ThreadPoolExecutor(max_workers=len(spans), initializer=strips.pool_initializer()) as pool:
+            list(pool.map(lambda sp: band(*sp), spans))
+    return result

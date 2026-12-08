@@ -7,9 +7,10 @@ import weakref
 
 import numpy as np
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QCursor, QDesktopServices, QIcon, QKeySequence
 from PyQt6.QtWidgets import (
+    QWidgetItem,
     QCheckBox, QTabWidget,
     QStackedWidget, QAbstractItemView, QAbstractSlider, QAbstractSpinBox, QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMainWindow,
     QLineEdit, QMenu, QPlainTextEdit, QTextEdit, QMenuBar, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
@@ -51,12 +52,16 @@ from ..mask_blend import BLENDABLE
 from .halation_panel import HalationPanel
 from .carrier_panel import CarrierPanel
 from .color_balance_rgb_panel import ColorBalanceRgbPanel
+from .contrast_equalizer_panel import ContrastEqualizerPanel
 from .diffuse_panel import DiffuseSharpenPanel
 from .tone_equalizer_panel import ToneEqualizerPanel
 from .module_search import ModuleSearch
 from .quick_tab import QuickTab
 from .classroom_view import ClassroomView
 from .slideshow_view import SlideshowView
+from .map_view import MapHost, MapView
+from .conflict_badge import ConflictBadge
+from ...features.modconflicts import logic as conflict_logic
 from .lab_look_panel import LabLookToolPanel
 from .print_response_panel import PrintResponseToolPanel
 from ...features.metadata.source_exif import read_exif_from_file
@@ -89,6 +94,7 @@ from ...features import gpu as gpu_config
 from ...features.gpu import pipeline as gpu_pipeline
 from ...features.gpu import colorbalance as gpu_colorbalance
 from ...features.gpu import diffuse as gpu_diffuse
+from ...features.gpu import contrasteq as gpu_contrasteq
 from ...features.livefolder import filing as live_filing
 from ...features.livefolder import logic as live_logic
 from ...features.focuspeaking.logic import overlay_from_levels
@@ -107,6 +113,7 @@ from .filmstrip import Filmstrip
 from .flatfield_panel import FlatFieldPanel
 from .histogram_panel import STYLES as HISTOGRAM_STYLES
 from .histogram_panel import HistogramPanel
+from .mini_histogram import MiniHistogram, PanelMorph
 from .history_panel import HistoryPanel
 from .app_icon import APP_NAME, app_icon
 from . import panel_icons
@@ -143,6 +150,7 @@ from .retouch_panel import RetouchPanel
 from .negative_tool_panel import NegativeToolPanel
 from .scientific_panel import AdvancedPanels
 from .merge_dialog import MergeDialog
+from .trichrome_dialog import TrichromeDialog
 from .removal_dialogs import RemovedPhotosDialog, confirm_delete_from_disk
 from . import module_style
 from .bug_report_dialog import BugReportDialog
@@ -213,6 +221,9 @@ def _destroy_live_windows() -> None:
             pass
 
 
+READINGS_KEY = "histogram/Readings"      # the fold of figures inside the histogram panel (remembered like the module sections)
+
+
 class _ToolListScroll(QScrollArea):
     """A QScrollArea that sizes itself to its content's natural height, up
     to its own maximumHeight, instead of QAbstractScrollArea's tiny built-in
@@ -247,6 +258,33 @@ class _ToolListScroll(QScrollArea):
         # (a tab taller than it may be gets a scroll bar, which takes its share of the width: without it the content was wider than what was left and its right side was clipped)
         bar = self.verticalScrollBar().sizeHint().width() if (hint.height() > self.maximumHeight() or self.verticalScrollBar().isVisible()) else 0
         return QSize(hint.width() + bar, min(hint.height(), self.maximumHeight()))
+
+
+class _SidebarPane(QWidget):
+    """The right-hand pane: the histogram (with its Readings fold) and the search box frozen at the top, the tools scrolling below. The frozen histogram may be as tall as it is, but not so tall
+    that the tools are left without room (the Readings fold open in a short window): it is held to what is left after the search box and a strip for the tools, and scrolls inside itself past that."""
+
+    TOOLS_STRIP = 110       # at least this much of the pane stays for the tools
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._frozen: QScrollArea | None = None
+        self._search: QWidget | None = None
+
+    def hold(self, frozen: QScrollArea, search: QWidget) -> None:
+        self._frozen, self._search = frozen, search
+        self._cap()
+
+    def _cap(self) -> None:
+        if self._frozen is None or self._search is None:
+            return
+        room = self.height() - self._search.sizeHint().height() - self.TOOLS_STRIP - 3 * THEME.space_md
+        self._frozen.setMaximumHeight(max(180, room))
+        self._frozen.updateGeometry()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._cap()
 
 
 class _ClickableLabel(QLabel):
@@ -318,12 +356,18 @@ class _HotkeyFilter(QObject):
 
     def eventFilter(self, watched, event) -> bool:
         window = self._window
+        if event.type() == QEvent.Type.ShortcutOverride and window.isActiveWindow() and self._settings_key_not_for_the_field(event):
+            event.ignore()      # the line or number box would swallow Ctrl+C / Ctrl+V as text; let them reach the menu's Copy / Paste Settings
+            return True
         if theme_runtime.BUSY or event.type() == QEvent.Type.KeyRelease:
             return False
         if event.type() != QEvent.Type.KeyPress or not window.isActiveWindow():
             return False
         if _typing_in_field():
             return False
+        if event.key() == Qt.Key.Key_Escape and window.view_name() == "editor" and window.loupe_active():
+            window.toggle_loupe()
+            return True
         if event.key() == Qt.Key.Key_Escape and not window.lighttable_active() and (window.split_active() or window.proof_active()):
             window.set_split(False)
             window.close_proof()
@@ -351,6 +395,10 @@ class _HotkeyFilter(QObject):
             if not repeat:
                 window.set_split(not window.split_active())
             return True
+        if action == "grain_focuser":
+            if not repeat:
+                window.toggle_loupe()
+            return True
         if action in ("test_strip", "ring_around"):
             if not repeat:
                 window.toggle_proof("strip" if action == "test_strip" else "ring")
@@ -372,6 +420,34 @@ class _HotkeyFilter(QObject):
         window.run_photo_action(action)
         return True
 
+    @staticmethod
+    def _settings_key_not_for_the_field(event) -> bool:
+        """True for Ctrl+C / Ctrl+V (also with Shift) while focus is in a one-line box that has nothing to copy or paste: the keys then copy and paste the
+        photo's settings, as in darktable, instead of doing nothing because the box (the zoom box, a slider's number) held them. A box keeps the keys when
+        it has selected text to copy, or text on the clipboard it could take (a number box only when that text is a number)."""
+        mods = event.modifiers()
+        if event.key() not in (Qt.Key.Key_C, Qt.Key.Key_V) or not mods & Qt.KeyboardModifier.ControlModifier or mods & (Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
+            return False
+        focus = QApplication.focusWidget()
+        spin = focus.parentWidget() if isinstance(focus.parentWidget(), QAbstractSpinBox) else (focus if isinstance(focus, QAbstractSpinBox) else None) if focus is not None else None
+        if spin is None and not isinstance(focus, QLineEdit):
+            return False        # a multi-line note keeps them; everything else never held them
+        edit = spin.lineEdit() if spin is not None else focus
+        if edit is None or edit.isReadOnly() and event.key() == Qt.Key.Key_V:
+            return edit is not None
+        if event.key() == Qt.Key.Key_C:
+            return not edit.hasSelectedText()
+        text = QApplication.clipboard().text().strip()
+        if not text:
+            return True
+        if spin is None:
+            return False
+        try:
+            float(text.replace(",", ".").rstrip("%"))
+        except ValueError:
+            return True
+        return False
+
     def _replay(self) -> None:
         if self._held:
             QTimer.singleShot(0, self._drain)   # from the event loop, not from inside the open that has just finished
@@ -388,25 +464,6 @@ class _HotkeyFilter(QObject):
 
 # the views the buttons in the menu bar's corner switch between: the page each shows in the window's stack
 _VIEW_PAGES = {"editor": 0, "lighttable": 1, "slideshow": 2, "maps": 3, "classroom": 4}
-_SOON_VIEWS = {"maps": "Maps"}
-
-
-def _coming_soon_page(title: str) -> QWidget:
-    """A page for a part of EFAS that is not built yet: its name and "Soon\u2122"."""
-    page = QWidget()
-    column = QVBoxLayout(page)
-    column.addStretch(1)
-    heading = QLabel(title)
-    heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    heading.setProperty("role", "title")
-    soon = QLabel("Soon\u2122")
-    soon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    soon.setStyleSheet(f"font-size: 28px; color: {THEME.text_secondary};")
-    column.addWidget(heading)
-    column.addWidget(soon)
-    column.addStretch(1)
-    page.setObjectName(f"soon_{title.lower()}")
-    return page
 
 
 class AppWindow(QMainWindow):
@@ -480,6 +537,8 @@ class AppWindow(QMainWindow):
         self.controller.image_preview_changed.connect(self._queue_peaking)
         self.controller.reverted.connect(self._on_reverted)
         self.controller.hq_busy_changed.connect(self._on_hq_busy)
+        for signal in (self.controller.image_adjusted, self.controller.history_changed, self.controller.file_changed, self.controller.reverted):
+            signal.connect(self._refresh_conflicts)
 
         frame = WindowFrame()
         self._window_frame = frame
@@ -499,8 +558,8 @@ class AppWindow(QMainWindow):
         self._slideshow = SlideshowView(self.controller.db_path)
         self._slideshow.set_sources({"shown": self._slideshow_shown, "selected": self._slideshow_selected, "folder": self._slideshow_folder})
         self._view_stack.addWidget(self._slideshow)
-        for key in _SOON_VIEWS:   # Maps is on its way: a page that says so
-            self._view_stack.addWidget(_coming_soon_page(_SOON_VIEWS[key]))
+        self._maps = MapView(self._map_host())   # the map of where photos were taken, after darktable's map view
+        self._view_stack.addWidget(self._maps)
         self._classroom = ClassroomView()   # the built-in guide: lessons from the basics of photography to every tool
         self._classroom.set_shortcuts_provider(lambda: build_sections(self._keys.all()))
         self._classroom.module_requested.connect(self.show_module)
@@ -558,7 +617,7 @@ class AppWindow(QMainWindow):
         for key, panel in (
             ("exposure", self._exposure_tool), ("contrast", self._contrast_tool), ("printresponse", self._print_response_tool), ("lablook", self._lab_look_tool), ("colormixer", self._color_mixer_tool), ("colortoning", self._color_toning_tool), ("edgebleed", self._edge_tool), ("edgecolor", self._edge_color_tool), ("halation", self._halation_tool), ("carrier", self._carrier_tool), ("tonecurve", self._curve_tool),
             ("shadows_highlights", self._shadows_highlights_tool), ("color", self._color_tool), ("sharpening", self._sharpening_tool), ("grainsharp", self._grainsharp_tool),
-            ("diffuse", self._diffuse_tool), ("toneequalizer", self._tone_eq_tool), ("colorbalancergb", self._color_balance_tool),
+            ("diffuse", self._diffuse_tool), ("contrasteq", self._contrast_eq_tool), ("toneequalizer", self._tone_eq_tool), ("colorbalancergb", self._color_balance_tool),
             ("localcontrast", self._local_contrast_tool), ("denoise", self._denoise_tool), ("negative", self._negative_tool),
             ("watermark", self._watermark_tool), ("canisterwm", self._canister_tool), ("finishing", self._finishing_tool),
         ):
@@ -603,6 +662,7 @@ class AppWindow(QMainWindow):
         self._filmstrip.flag_requested.connect(self._on_lighttable_flag)
         self._filmstrip.paste_requested.connect(lambda paths: self._lighttable_paste(paths))
         self._filmstrip.set_settings_requested.connect(self._on_set_settings)
+        self._filmstrip.combine_requested.connect(self._on_trichrome)
         self._filmstrip.set_paste_filter(lambda: self.controller._copied_look is not None)
         self._filmstrip.move_requested.connect(self._folder_actions.move_photos)
         self.controller.flag_changed.connect(self._filmstrip.set_flag)
@@ -619,6 +679,7 @@ class AppWindow(QMainWindow):
         self._hotkey_filter = _HotkeyFilter(self)
         QApplication.instance().installEventFilter(self._hotkey_filter)
         self.apply_keybinds()
+        self._apply_tab_settings()
 
         self._debug_controller = DebugController(self)
         QApplication.instance().installEventFilter(self._debug_controller)
@@ -635,6 +696,12 @@ class AppWindow(QMainWindow):
             left_column=self._left_tools_col, splitter=self._splitter, side_panes=(self._left_scroll, self._sidebar_pane), rail=self._tool_rail, rail_row=self._tool_row,
             frame_layout=self._window_frame.layout(), filmstrip=self._filmstrip)
         self._theme_layout.apply(first=True)
+
+    def show_welcome(self, force: bool = False) -> None:
+        """The first-run window (which program are you coming from?), and the look it asks for put in force; `force` asks again (the Settings menu)."""
+        from .welcome_dialog import run_welcome
+
+        run_welcome(self, force=force)
 
     def apply_theme(self) -> None:
         """A theme was put in force: the window is arranged as it says (which panels, in what order, on which side; the tool rail; the filmstrip)."""
@@ -787,6 +854,11 @@ class AppWindow(QMainWindow):
         self._merge_action.triggered.connect(self._on_merge_scans)
         file_menu.addAction(self._merge_action)
 
+        self._trichrome_action = QAction("Combine Photos into Colour (Trichrome)...", self)
+        self._trichrome_action.setToolTip("Combine three black-and-white frames shot through a red, a green and a blue filter into one colour picture")
+        self._trichrome_action.triggered.connect(lambda: self._on_trichrome())
+        file_menu.addAction(self._trichrome_action)
+
         self._roll_check_action = QAction("Check Roll Consistency...", self)
         self._roll_check_action.setToolTip("Find frames of this folder that were scanned with a different light level or colour from the rest")
         self._roll_check_action.triggered.connect(self._on_roll_check)
@@ -830,10 +902,10 @@ class AppWindow(QMainWindow):
         edit_menu.addAction(self._find_action)
         edit_menu.addSeparator()
         self._undo_action = QAction("Undo", self)
-        self._undo_action.triggered.connect(self.controller.undo)
+        self._undo_action.triggered.connect(self._undo_pressed)
         edit_menu.addAction(self._undo_action)
         self._redo_action = QAction("Redo", self)
-        self._redo_action.triggered.connect(self.controller.redo)
+        self._redo_action.triggered.connect(self._redo_pressed)
         edit_menu.addAction(self._redo_action)
         edit_menu.addSeparator()
         self._auto_crop_action = QAction("Auto Crop && Straighten", self)
@@ -861,6 +933,11 @@ class AppWindow(QMainWindow):
         self._peaking_action.setToolTip("Mark what is in focus: blue some detail, green sharp, yellow very sharp")
         self._peaking_action.triggered.connect(lambda _c=False: self._peaking_btn.toggle())
         edit_menu.addAction(self._peaking_action)
+        self._loupe_action = QAction("Grain Focuser", self)
+        self._loupe_action.setCheckable(True)
+        self._loupe_action.setToolTip("A loupe at the cursor showing the picture's own pixels (the full-size picture is rendered in the background, then shown 1:1; no smoothing) with an acutance figure, to compare sharpness from one part of the frame to another (Shift+L)")
+        self._loupe_action.triggered.connect(lambda _c=False: self.toggle_loupe())
+        edit_menu.addAction(self._loupe_action)
         self._hq_action = QAction("High Quality (HQ)", self)
         self._hq_action.setCheckable(True)
         self._hq_action.setToolTip("Work at the photo's full resolution instead of the fast preview; a yellow HQ tag shows once it has loaded")
@@ -872,7 +949,7 @@ class AppWindow(QMainWindow):
         self._copy_settings_action.triggered.connect(self._on_copy_settings)
         edit_menu.addAction(self._copy_settings_action)
         self._paste_settings_action = QAction("Paste Settings", self)
-        self._paste_settings_action.triggered.connect(self.controller.paste_settings)
+        self._paste_settings_action.triggered.connect(self._on_paste_settings)
         edit_menu.addAction(self._paste_settings_action)
         self._paste_folder_action = QAction("Paste Settings to Whole Folder...", self)
         self._paste_folder_action.setToolTip("Apply the copied look to every photo in this photo's folder (crops and dust repairs are kept)")
@@ -885,6 +962,10 @@ class AppWindow(QMainWindow):
         preferences_action.setToolTip("Auto-advance, RAW decoding, keybinds, backups and export, caches")
         preferences_action.triggered.connect(self.show_settings)
         settings_menu.addAction(preferences_action)
+        welcome_action = QAction("Choose a Look from Another Program...", self)
+        welcome_action.setToolTip("Make EFAS look and be arranged like Lightroom or NegPy (the window that appears the first time EFAS starts)")
+        welcome_action.triggered.connect(lambda: self.show_welcome(force=True))
+        settings_menu.addAction(welcome_action)
 
         extra_menu = menubar.addMenu("Extra")
         self._debug_action = QAction("Debug", self)
@@ -978,16 +1059,20 @@ class AppWindow(QMainWindow):
 
         corner = QWidget()
         corner_row = QHBoxLayout(corner)
+        self._view_row = corner_row       # (a theme can rename the buttons and put them in another order)
         corner_row.setContentsMargins(0, 0, THEME.space_sm, 0)
         corner_row.setSpacing(2)
         self._view_buttons: dict[str, QPushButton] = {}
+        self._conflict_badge = ConflictBadge()      # a small warning, left of the view buttons, while modules that are not meant to be on together are (it hides itself the rest of the time)
+        corner_row.addWidget(self._conflict_badge)
         for key, text in (("slideshow", "Slideshow"), ("maps", "Maps"), ("classroom", "Classroom"), ("lighttable", "Workbench"), ("editor", "Editor")):
             btn = QPushButton(text)
             btn.setCheckable(True)
             btn.setFixedHeight(22)
             btn.setStyleSheet("padding: 0px 10px;")
             btn.setToolTip({"lighttable": "Workbench: the whole library as a grid (W)", "editor": "Editor (D)", "slideshow": "Slideshow: play the Workbench's photos, with their edits",
-                                   "classroom": "Classroom: lessons on photography, film and every tool, with a search box"}.get(key, f"{text}: coming soon"))
+                                   "classroom": "Classroom: lessons on photography, film and every tool, with a search box",
+                                   "maps": "Maps: a world map of the photos that have a place; drag photos onto it to give them one, or put them on a GPX track"}.get(key, f"{text}: coming soon"))
             btn.clicked.connect(lambda _c=False, k=key: self.set_view(k))
             self._view_buttons[key] = btn
             corner_row.addWidget(btn)
@@ -1114,6 +1199,9 @@ class AppWindow(QMainWindow):
         self._left_scroll = left_scroll
 
         self._image_view = ImageView()
+        self._image_view.set_loupe_resolution(lambda: self.controller.state.hq_enabled and not self.controller._hq_busy)
+        self._image_view.set_loupe_export(self.controller.loupe_view, self.controller.loupe_pending)
+        self.controller.loupe_view_ready.connect(self._image_view.loupe_repaint)
         self._image_view.pixel_hovered.connect(self._on_pixel_hovered)
         self._image_view.hover_cleared.connect(self._on_hover_cleared)
         self._image_view.pixel_picked.connect(self._on_pixel_picked)
@@ -1145,46 +1233,59 @@ class AppWindow(QMainWindow):
         zoom_panel.setFixedHeight(24)
         bottom_row.addWidget(zoom_panel, 0)
 
-        reset_zoom_btn = QPushButton("Reset")
+        reset_zoom_btn = QPushButton()
         reset_zoom_btn.clicked.connect(self._image_view.reset_zoom)
+        reset_zoom_btn.setToolTip("Reset zoom: fit the whole picture in the window")
+        self._bar_icon(reset_zoom_btn, "bar-reset", "Reset zoom")
         bottom_row.addWidget(reset_zoom_btn, 0)
 
-        self._peaking_btn = QPushButton("Peaking")
+        self._peaking_btn = QPushButton()
         self._peaking_btn.setCheckable(True)
+        self._bar_icon(self._peaking_btn, "bar-peaking", "Peaking")
         self._peaking_btn.setToolTip(
-            "Focus peaking (Ctrl+Shift+F): mark what is in focus, the way darktable does - blue for some detail, green for sharp, "
+            "Peaking - focus peaking (Ctrl+Shift+F): mark what is in focus, the way darktable does - blue for some detail, green for sharp, "
             "yellow for very sharp. It follows your edits."
         )
         self._peaking_btn.toggled.connect(self._on_peaking_toggled)
         self._image_view.peaking_slider.level_changed.connect(self._on_peaking_level)
         bottom_row.addWidget(self._peaking_btn, 0)
 
-        self._zones_btn = QPushButton("Zones")
+        self._zones_btn = QPushButton()
         self._zones_btn.setCheckable(True)
-        self._zones_btn.setToolTip("Zone map: colour the picture by brightness in eleven zones (0 black to X white; V is the middle grey) to see at a glance what is crushed, what is a middle tone and "
+        self._bar_icon(self._zones_btn, "bar-zones", "Zones")
+        self._zones_btn.setToolTip("Zones - zone map: colour the picture by brightness in eleven zones (0 black to X white; V is the middle grey) to see at a glance what is crushed, what is a middle tone and "
                                    "what is blown. It follows your edits; hover for each zone's share of the picture.")
         self._zones_tip = self._zones_btn.toolTip()
         self._zones_btn.toggled.connect(self._on_zones_toggled)
         bottom_row.addWidget(self._zones_btn, 0)
 
-        self._hq_btn = QPushButton("HQ")
+        self._hq_btn = QPushButton()
         self._hq_btn.setCheckable(True)
+        self._bar_icon(self._hq_btn, "bar-hq", "HQ")
         self._hq_btn.setToolTip(
-            "Work at the image's full original resolution instead of the fast ~1600px preview. "
+            "HQ (Ctrl+H) - work at the image's full original resolution instead of the fast ~1600px preview. "
             "Slider drags still preview at preview resolution; the settled result is full quality."
         )
         self._hq_btn.toggled.connect(self._on_hq_toggled)
         bottom_row.addWidget(self._hq_btn, 0)
 
-        self._split_btn = QPushButton("Before && After")
+        self._split_btn = QPushButton()
         self._split_btn.setCheckable(True)
+        self._bar_icon(self._split_btn, "bar-split", "Before & After")
         self._split_btn.setToolTip(
-            "Before & After: the picture as it is right after inversion on the left of a draggable divider, your edit on the right, framed the "
+            "Before & After (\\): the picture as it is right after inversion on the left of a draggable divider, your edit on the right, framed the "
             "same so the two line up. It stays up while you work, so you can judge a slider against a fixed reference. Press \\ (backslash) or Esc "
             "to close it."
         )
         self._split_btn.toggled.connect(self.set_split)
         bottom_row.addWidget(self._split_btn, 0)
+
+        self._loupe_btn = QPushButton()
+        self._loupe_btn.setCheckable(True)
+        self._bar_icon(self._loupe_btn, "bar-loupe", "Grain focuser")
+        self._loupe_btn.setToolTip("Grain focuser (Shift+L) - a loupe at the cursor showing the picture's own pixels 1:1 (the full-size picture is rendered in the background), with an acutance figure to compare sharpness across the frame.")
+        self._loupe_btn.clicked.connect(lambda _c=False: self.toggle_loupe())
+        bottom_row.addWidget(self._loupe_btn, 0)
         self._split_source = None                        # which picture is the "before": None, right after inversion, or the index of a history step
         self._split_forced_hq = False                    # Before & After switched HQ on (so both sides are sharp) and will switch it off again when it closes
         self._split_box = QComboBox()
@@ -1223,10 +1324,21 @@ class AppWindow(QMainWindow):
                 "and a single brightness (luminance) graph.\n"
                 "Scroll over the graph to zoom, double-click to reset.\n"
                 "Hover the image to mark that pixel's brightness on the "
-                "graph; hover the graph itself for a value/count reading."
+                "graph; hover the graph itself for a value/count reading.\n\n"
+                "Click the title bar (or the arrow) to shut the whole panel to just its title; click it again to open it. It stays the way you left it."
             ),
-            collapsible=False,
+            start_expanded=app_settings.get("histogram_open"),
+            collapsible=True,
         )
+        self._wb_panel.pin()
+        self._wb_panel.toggled.connect(lambda open_: app_settings.save({"histogram_open": bool(open_)}))
+        self._hist_mini_btn = self._wb_panel.enable_mini_button(
+            "Mini histogram: with this on, shutting this panel shrinks the histogram into a small one that stays here under the title (it follows the Color / Exposure and Log choices), "
+            "and opening the panel grows it back. Off: shutting the panel just shuts it.")
+        self._hist_mini_btn.setChecked(bool(app_settings.get("histogram_mini")))
+        self._hist_mini_btn.toggled.connect(self._on_histogram_mini_toggled)
+        self._wb_panel.toggled.connect(self._on_wb_panel_toggled)
+        self._morph = None          # (made below, once the big histogram exists)
         body = self._wb_panel.body()
         body.setSpacing(THEME.space_sm)
 
@@ -1258,7 +1370,8 @@ class AppWindow(QMainWindow):
         self._hist_curve_btn.setCheckable(True)
         self._hist_curve_btn.setChecked(app_settings.get("histogram_curve"))
         self._hist_curve_btn.setToolTip("Draw the paper curve over the histogram: for each print level (along the bottom) the density of negative that prints as it (scale down the right), one line for "
-                                        "each colour in the Color graph. Steep means a lot of density squeezed into few levels. The dashed lines bound the density the picture uses. Needs an inverted negative.")
+                                        "each colour in the Color graph. Steep means a lot of density squeezed into few levels. The dashed lines bound the density the picture uses. The scale is the density of the light the scan recorded "
+                                        "(0 is as much light as the scan can hold, so the film base itself reads above 0), worked out with the scan's encoding (Convert tab, Scan encoding). Needs an inverted negative.")
         self._hist_curve_btn.toggled.connect(self._on_histogram_curve_toggled)
         button_row.addWidget(self._hist_curve_btn)
         second_row = QHBoxLayout()      # (a sixth button in the one row made the whole sidebar about 100 px wider: Split and Style go on a row of their own)
@@ -1303,6 +1416,11 @@ class AppWindow(QMainWindow):
         body.addWidget(self._clip_row)
 
         self._histogram_panel = HistogramPanel()
+        self._mini_histogram = MiniHistogram(self._wb_panel)          # the small form of the histogram: a child of the panel, drawn over it, shown in a strip under the title while the panel is shut
+        self._mini_histogram.hide()
+        self._morph = PanelMorph(self._wb_panel, self._histogram_panel, self._mini_histogram)
+        if self._hist_mini_btn.isChecked() and not self._wb_panel.is_open():
+            self._morph.shut(animate=False)          # (started with the panel shut: the small graph is simply there once the first histogram is made)
         self._histogram_panel.setFixedHeight(150)
         self._histogram_panel.set_log(app_settings.get("histogram_log"))
         self._histogram_panel.set_split(app_settings.get("histogram_split"))
@@ -1338,7 +1456,12 @@ class AppWindow(QMainWindow):
         body.addWidget(self._graph_reading_label)
 
         self._stats_panel = ChannelStatsPanel()
-        sidebar.addWidget(self._stats_panel)  # the figures scroll with the tools; the graph above them is frozen in place (see sidebar_pane below)
+        readings_title = QLabel("Readings")      # the figures under the graph are part of the histogram now: a section of its panel that folds, and is remembered open or shut
+        readings_title.setProperty("role", "subtitle")
+        self._readings_fold = fold.FoldSection(READINGS_KEY, readings_title, [], closed=fold.folded_state().get(READINGS_KEY, True))      # shut until opened: the frozen part must leave the tools room
+        self._readings_fold.add_item(QWidgetItem(self._stats_panel))
+        self._readings_fold.folded.connect(fold.remember)
+        body.addWidget(self._readings_fold)
 
         tool_row_host = QWidget()
         tool_row = QHBoxLayout(tool_row_host)
@@ -1416,6 +1539,9 @@ class AppWindow(QMainWindow):
         self._tone_eq_tool.preview_requested.connect(self.controller.preview_tone_equalizer)
         self._tone_eq_tool.wand_requested.connect(self._on_tone_eq_wand)
         self._tone_eq_tool.mask_display_toggled.connect(self.controller.set_tone_eq_mask_display)
+        self._contrast_eq_tool = ContrastEqualizerPanel()
+        self._contrast_eq_tool.changed.connect(self.controller.set_contrast_eq)
+        self._contrast_eq_tool.preview_requested.connect(self.controller.preview_contrast_eq)
         self._color_balance_tool = ColorBalanceRgbPanel()
         self._color_balance_tool.changed.connect(self.controller.set_color_balance_rgb)
         self._color_balance_tool.preview_requested.connect(self.controller.preview_color_balance_rgb)
@@ -1470,6 +1596,7 @@ class AppWindow(QMainWindow):
         self._negative_tool.region_cleared.connect(lambda: self.controller.set_metering_rect(None))
         self._negative_tool.metering_reset_requested.connect(self._on_metering_reset)
         self._negative_tool.noritsu_suggest_requested.connect(lambda look: self._negative_tool.show_noritsu_suggestion(self.controller.noritsu_suggestion(look)))
+        self._negative_tool.negadoctor_values_requested.connect(lambda take: self._negative_tool.show_negadoctor_values(self.controller.negadoctor_values(fresh=take), take))
         self._negative_tool.rgb_preview_requested.connect(self.controller.preview_invert_rgb)
         self.controller.negative_state_changed.connect(self._sync_negative_panel)
         negative_tools_col.addWidget(self._negative_tool)
@@ -1695,7 +1822,7 @@ class AppWindow(QMainWindow):
         self._color_panel, color_col = new_tab([self._color_tool, self._color_balance_tool, self._color_mixer_tool, self._color_toning_tool, self._lab_look_tool, self._edge_color_tool, self._halation_tool])
         tool_row.addWidget(self._color_panel, 0)
         # Detail, in the order the picture is made: chroma noise, local contrast, sharpening last
-        self._detail_panel, detail_col = new_tab([self._denoise_tool, self._local_contrast_tool, self._sharpening_tool, self._grainsharp_tool, self._diffuse_tool])
+        self._detail_panel, detail_col = new_tab([self._denoise_tool, self._local_contrast_tool, self._sharpening_tool, self._grainsharp_tool, self._contrast_eq_tool, self._diffuse_tool])
         tool_row.addWidget(self._detail_panel, 0)
 
         self._finishing_tool = FinishingPanel()
@@ -1849,25 +1976,38 @@ class AppWindow(QMainWindow):
 
         tool_row.addStretch(1)
 
-        sidebar.addWidget(self._module_search_edit)
-        sidebar.addWidget(self._module_search_status)
-        sidebar.addWidget(tool_row_host, 1)
+        sidebar.addWidget(tool_row_host, 1)       # (the search box is frozen above, with the histogram: see frozen_col below)
 
         sidebar_content.adjustSize()
         sidebar_scroll.setMinimumWidth(0)
 
-        sidebar_pane = QWidget()
+        sidebar_pane = _SidebarPane()
         pane_col = QVBoxLayout(sidebar_pane)
         pane_col.setContentsMargins(2, THEME.space_md, THEME.space_md, 0)
         pane_col.setSpacing(THEME.space_md)
-        frozen = QWidget()  # as wide as the scrolling content below it, which has a scroll bar beside it
-        frozen_col = QVBoxLayout(frozen)
-        frozen_col.setContentsMargins(0, 0, self.style().pixelMetric(self.style().PixelMetric.PM_ScrollBarExtent), 0)
+        bar_width = self.style().pixelMetric(self.style().PixelMetric.PM_ScrollBarExtent)
+        frozen_content = QWidget()  # the histogram with its readings: as wide as the scrolling content below it, which has a scroll bar beside it
+        frozen_col = QVBoxLayout(frozen_content)
+        frozen_col.setContentsMargins(0, 0, bar_width, 0)
         frozen_col.addWidget(self._wb_panel)
+        frozen = _ToolListScroll()  # as tall as the histogram and its readings are, but never so tall that the tools below lose their room: past that it scrolls inside itself
+        frozen.setWidgetResizable(True)
+        frozen.setFrameShape(QScrollArea.Shape.NoFrame)
+        frozen.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        frozen.setWidget(frozen_content)
+        frozen_search = QWidget()       # frozen too, like the header row of a spreadsheet: the search is always in reach however far the tools are scrolled
+        search_col = QVBoxLayout(frozen_search)
+        search_col.setContentsMargins(0, 0, bar_width, 0)
+        search_col.setSpacing(THEME.space_md)
+        search_col.addWidget(self._module_search_edit)
+        search_col.addWidget(self._module_search_status)
         sidebar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         pane_col.addWidget(frozen, 0)  # frozen like the top row of a spreadsheet: it stays in view while the tools below scroll
+        pane_col.addWidget(frozen_search, 0)
         pane_col.addWidget(sidebar_scroll, 1)
-        self._sidebar_base_min = max(sidebar_content.minimumSizeHint().width(), self._wb_panel.minimumSizeHint().width())
+        sidebar_pane.hold(frozen, frozen_search)
+        self._frozen_top = frozen
+        self._sidebar_base_min = max(sidebar_content.minimumSizeHint().width(), self._wb_panel.minimumSizeHint().width() + bar_width)      # (the histogram has the scroll bar's width beside it, to line up with the tools below)
         sidebar_pane.setMinimumWidth(self._sidebar_base_min)
         self._sidebar_pane = sidebar_pane
         self._splitter.addWidget(sidebar_pane)
@@ -1922,6 +2062,14 @@ class AppWindow(QMainWindow):
 
     def _on_merge_scans(self) -> None:
         dlg = MergeDialog(self)
+        dlg.open_requested.connect(self.controller.open_file)
+        dlg.exec()
+
+    def _on_trichrome(self, paths: list | None = None) -> None:
+        """File > Combine Photos into Colour (Trichrome), or the filmstrip's menu over three selected photos: three filtered black-and-white frames become one colour picture."""
+        if self.controller.state.image_path:
+            self.controller._save_edit_state()                 # the frames are read as edited, so the open photo's latest edits have to be saved first
+        dlg = TrichromeDialog(self.controller.db_path, list(paths) if paths else None, self)
         dlg.open_requested.connect(self.controller.open_file)
         dlg.exec()
 
@@ -2019,6 +2167,17 @@ class AppWindow(QMainWindow):
     def _slideshow_folder(self) -> list[tuple[str, str]]:
         return [(p, slideshow_logic.caption(p)) for p in self._filmstrip.paths()]
 
+    def loupe_active(self) -> bool:
+        return self._image_view.loupe_on()
+
+    def toggle_loupe(self) -> None:
+        """The grain focuser (Shift+L): a loupe at the cursor in the editor's picture."""
+        on = not self._image_view.loupe_on()
+        self._image_view.set_loupe(on)
+        self.controller.set_loupe_wanted(on)         # (the photo is rendered at full size in the background so the glass can show real pixels, without HQ)
+        self._loupe_action.setChecked(on)
+        self._loupe_btn.setChecked(on)
+
     def lighttable_active(self) -> bool:
         return self._view_stack.currentIndex() == 1
 
@@ -2033,6 +2192,9 @@ class AppWindow(QMainWindow):
         c = self.controller
         if self._view_stack.currentIndex() == _VIEW_PAGES["slideshow"] and name != "slideshow":
             self._slideshow.leave()
+        leaving_maps = self._view_stack.currentIndex() == _VIEW_PAGES["maps"] and name != "maps"
+        if leaving_maps:
+            self._maps.leave()
         if self._view_stack.currentIndex() == 0:   # leaving the editor
             self._metadata_tab.flush()
             if c.state.image_path is not None:
@@ -2040,7 +2202,9 @@ class AppWindow(QMainWindow):
                 self._lighttable.thumbnail_changed(c.state.image_path)
             self._peaking_timer.stop()
         self._filmstrip.set_in_editor(name == "editor")
+        self._conflict_badge.set_in_editor(name == "editor")
         self._view_stack.setCurrentIndex(page)
+        self._refresh_edit_actions()
         if name == "lighttable":
             self._lighttable_reload_rows()
             self.lighttable_refresh()
@@ -2050,12 +2214,22 @@ class AppWindow(QMainWindow):
                 self._lighttable_reload_rows()
                 self.lighttable_refresh()
             self._slideshow.open_slideshow(self.controller.state.image_path)
+        elif name == "maps":
+            if self._lighttable.row_count() == 0:   # the Workbench has not been opened yet this session: read the library for the map (and look for new photos)
+                self._lighttable_reload_rows()
+                self.lighttable_refresh()
+            self._maps.enter()
+            self._maps.map_widget.setFocus()
+            self._undo_action.setEnabled(True)
+            self._redo_action.setEnabled(True)
         elif name == "classroom":
             self._classroom.open_classroom()
         elif name == "editor":
             self._image_view.setFocus()
         for key, btn in self._view_buttons.items():
             btn.setChecked(key == name)
+        if leaving_maps:
+            self._refresh_edit_actions()
         self._plugin_emit("view_changed", {"view": "workbench" if name == "lighttable" else name})
         self._refresh_hotstack_ui()
 
@@ -2357,6 +2531,36 @@ class AppWindow(QMainWindow):
         self.set_view("editor")
         self.controller.open_file(path)
 
+    def _map_host(self) -> MapHost:
+        """What the Maps view uses of the rest of the program: the library's photos, the database, tags, opening a photo."""
+        c = self.controller
+        return MapHost(
+            conn=lambda: c._db,
+            all_rows=self._lighttable.all_rows,
+            shown_rows=self._lighttable.shown_rows,
+            selected_paths=self._lighttable.selected_paths,
+            open_photo=self.open_in_editor,
+            show_workbench=self._show_workbench_search,
+            set_tags=lambda paths, add, remove: c.set_tags_for(paths, add, remove),
+            delete_tag=lambda tag: c.delete_tag(tag, True),
+            rename_tag=lambda old, new: c.rename_tag(old, new, True),
+            reload_rows=self._lighttable_reload_rows,
+            places_changed=self._after_places_changed,
+            thumb_cache_dir=thumbnail_cache_dir(),
+        )
+
+    def _show_workbench_search(self, query: str) -> None:
+        """Go to the Workbench, with a search typed in (the Maps view's "go to collection")."""
+        self.set_view("lighttable")
+        if query:
+            self._lighttable.set_search(query)
+
+    def _after_places_changed(self, paths: list[str]) -> None:
+        """Photos were given other places on the map: the open photo's export details and watermark variables may use its place."""
+        current = self.controller.state.image_path
+        if current and library_query.norm(current) in {library_query.norm(p) for p in paths}:
+            self.controller._refresh_watermark_variables()
+
     def lighttable_roots(self) -> list[str]:
         """The folders the Lighttable covers: the Library panel's roots, and the folders opened recently or now (outside them)."""
         roots = [r for r in self._library_panel._tree.roots() if r]
@@ -2638,14 +2842,19 @@ class AppWindow(QMainWindow):
             c._save_edit_state()
         moved: dict[str, str] = {}
         failed: list[str] = []
+        roots = self._lighttable.library_panel.roots()
         for src, dst in plan:
+            alt = live_filing.spelled_like_library(src, roots)            # the photo's records may be saved under the spelling the hotstack folder has, or the one the Library has
             thumbnail, plain = c.photo_thumbnails(src)
+            if not (thumbnail or plain) and alt != src:
+                thumbnail, plain = c.photo_thumbnails(alt)
             try:
                 final = live_filing.move_photo(src, dst)
             except OSError:
                 failed.append(src)
                 continue
-            c.relocate_photo(src, final, thumbnail, plain)
+            final = live_filing.spelled_like_library(final, roots)       # and they are saved again under the Library's spelling, which is what the Workbench and the folder views look them up by
+            c.relocate_photo(src, final, thumbnail, plain, also_from=(alt,))
             moved[norm(src)] = final
         self._live_session = [p for p in self._live_session if os.path.isfile(p) and norm(p) not in moved]
         self._live_aside = [p for p in self._live_aside if os.path.isfile(p) and norm(p) not in moved]
@@ -2682,6 +2891,8 @@ class AppWindow(QMainWindow):
         )
         if added or changed or removed:
             self._lighttable_reload_rows()
+            if self.view_name() == "maps":   # the map was opened before the library was read
+                self._maps.reload(recenter=True)
             if self.slideshow_active() and not self._slideshow.is_playing():   # the slideshow was opened before the library was read
                 self._slideshow.reload_items(self._slideshow.current_path())
 
@@ -2814,8 +3025,8 @@ class AppWindow(QMainWindow):
         for action, ids in (
             (self._open_folder_action, ("open_folder",)), (self._quick_export_action, ("quick_export",)), (self._undo_action, ("undo",)),
             (self._redo_action, ("redo", "redo_alt")), (self._auto_crop_action, ("auto_crop",)), (self._gradient_crop_action, ("gradient_crop",)), (self._reset_action, ("reset_edits",)),
-            (self._peaking_action, ("peaking",)), (self._error_marks_action, ("error_marks",)), (self._hq_action, ("hq",)), (self._copy_settings_action, ("copy_settings",)),
-            (self._paste_settings_action, ("paste_settings",)), (self._shortcuts_action, ("shortcuts_menu",)), (self._find_action, ("find",)),
+            (self._peaking_action, ("peaking",)), (self._error_marks_action, ("error_marks",)), (self._hq_action, ("hq",)), (self._copy_settings_action, ("copy_settings", "copy_settings_alt")),
+            (self._paste_settings_action, ("paste_settings", "paste_settings_alt")), (self._shortcuts_action, ("shortcuts_menu",)), (self._find_action, ("find",)),
             *((tab_action, (f"tab_{tab_id}",)) for tab_id, tab_action in self._tab_actions.items()),
         ):
             action.setShortcuts([k for i in ids for k in seq(i)])
@@ -3005,6 +3216,7 @@ class AppWindow(QMainWindow):
             threading.Thread(target=gpu_pipeline.warm_up, name="gpu-warm-up", daemon=True).start()
             threading.Thread(target=gpu_diffuse.warm_up, name="gpu-warm-up-diffuse", daemon=True).start()
             threading.Thread(target=gpu_colorbalance.warm_up, name="gpu-warm-up-colorbalance", daemon=True).start()
+            threading.Thread(target=gpu_contrasteq.warm_up, name="gpu-warm-up-contrasteq", daemon=True).start()
 
     def show_settings(self, page: str = "") -> None:
         dialog = SettingsDialog(self, self.controller, plugins=self._plugin_manager, start_page=page if isinstance(page, str) else "")
@@ -3020,6 +3232,7 @@ class AppWindow(QMainWindow):
         self._lighttable.set_library_visible(app_settings.get("workbench_library"))
         self._apply_gpu_settings()
         self.apply_keybinds()
+        self._apply_tab_settings()
         path = self.controller.state.image_path
         if changed and path:
             self.controller.open_file(path)
@@ -3689,7 +3902,7 @@ class AppWindow(QMainWindow):
         self._grainsharp_tool.reset()
         self._grainsharp_tool.set_values(self.controller._gs_values())
         self._grainsharp_tool.set_note("Judge it at 100% zoom: on the small preview the grain is under a pixel.")
-        for tool, values in ((self._diffuse_tool, self.controller._dif_values()), (self._tone_eq_tool, self.controller._teq_values()), (self._color_balance_tool, self.controller._cbr_values())):
+        for tool, values in ((self._diffuse_tool, self.controller._dif_values()), (self._tone_eq_tool, self.controller._teq_values()), (self._color_balance_tool, self.controller._cbr_values()), (self._contrast_eq_tool, self.controller._ce_values())):
             tool.reset()
             tool.set_values(values)
         self._tone_eq_tool.put_mask_display(False)
@@ -3742,6 +3955,7 @@ class AppWindow(QMainWindow):
         self._image_view.set_range_overlay(None)
         self._histogram_panel.set_data(state.histogram, state.luminance_histogram)
         self._histogram_panel.set_curve_data(state.curve_view)
+        self._refresh_mini_histogram()
         self._update_scope()
         self._update_zones()
         self._stats_panel.set_stats(state.channel_stats, state.exposure_label, state.luminance["avg"], state.readout)
@@ -4002,6 +4216,8 @@ class AppWindow(QMainWindow):
         state = self.controller.state
         if self._showing_pre_crop():
             self._image_view.update_pixels(state.pre_crop_rgb)
+            if self._crop_tool.is_crop_active() and not self._region_drawing:
+                self._image_view.follow_crop(state.crop_rect)      # a turn or flip moved the crop with the picture: the box follows
         elif self._base_pick_image is None and self._probe_image is None:
             self._image_view.update_pixels(state.image_rgb)
         self._schedule_measurement()
@@ -4011,6 +4227,7 @@ class AppWindow(QMainWindow):
         self._refresh_size_label()
         self._histogram_panel.set_data(state.histogram, state.luminance_histogram)
         self._histogram_panel.set_curve_data(state.curve_view)
+        self._refresh_mini_histogram()          # (the small histogram follows every edit, not only a new photo)
         self._update_scope()
         self._update_zones()
         self._stats_panel.set_stats(state.channel_stats, state.exposure_label, state.luminance["avg"], state.readout)
@@ -4072,6 +4289,13 @@ class AppWindow(QMainWindow):
         if self._histogram_panel.selection() is not None:
             self._refresh_range()
 
+    def _refresh_conflicts(self) -> None:
+        """Warn (the icon at the top right) when modules that are not meant to be on together are on for the open photo."""
+        if self.controller.state.image_path is None:
+            self._conflict_badge.set_conflicts([])
+        else:
+            self._conflict_badge.set_conflicts(conflict_logic.find(conflict_logic.snapshot_of(self.controller.state)))
+
     def _on_history_changed(self) -> None:
         descriptions = [entry.description for entry in self.controller.state.history]
         self._history_panel.set_entries(descriptions)
@@ -4080,15 +4304,33 @@ class AppWindow(QMainWindow):
             self._filmstrip.mark_edited(state.image_path)
         self._refresh_edit_actions()
 
+    def _undo_pressed(self) -> None:
+        """Undo: the map's own (every photo moved on it) while the Maps view is up, else the editor's."""
+        if self.view_name() == "maps":
+            self._maps.undo()
+        else:
+            self.controller.undo()
+
+    def _redo_pressed(self) -> None:
+        if self.view_name() == "maps":
+            self._maps.redo()
+        else:
+            self.controller.redo()
+
     def _refresh_edit_actions(self) -> None:
         c = self.controller
         opened = c.state.image_path is not None
+        if self.view_name() == "maps":      # Undo and Redo are the map's: always there (they say "nothing to undo" when there is nothing)
+            self._undo_action.setEnabled(True)
+            self._redo_action.setEnabled(True)
+            return
         self._undo_action.setEnabled(c.can_undo())
         self._reset_action.setEnabled(opened)
         self._auto_crop_action.setEnabled(opened)
         self._redo_action.setEnabled(c.can_redo())
-        self._copy_settings_action.setEnabled(opened)
-        self._paste_settings_action.setEnabled(opened and c.has_copied_settings())
+        bench = self.lighttable_active()      # (in the Workbench the keys copy from, and paste onto, the selected photos)
+        self._copy_settings_action.setEnabled(opened or bench)
+        self._paste_settings_action.setEnabled((opened or bench) and c.has_copied_settings())
         self._paste_folder_action.setEnabled(opened and c.has_copied_settings())
 
     def _on_auto_crop(self, method: str = "color") -> None:
@@ -4194,8 +4436,28 @@ class AppWindow(QMainWindow):
         self._image_view.toggle_fit_100()
 
     def _on_copy_settings(self) -> None:
+        """Ctrl+C: the open photo's settings in the editor; in the Workbench, those of the one photo that is selected (as darktable's lighttable does)."""
+        if self.lighttable_active():
+            paths = self._lighttable.selected_paths()
+            if len(paths) != 1:
+                self.controller.notice.emit("Select one photo to copy its settings from")
+                return
+            if self.controller.copy_settings_from_path(paths[0]):
+                self._refresh_edit_actions()
+            return
         if self.controller.copy_settings():
             self._refresh_edit_actions()
+
+    def _on_paste_settings(self) -> None:
+        """Ctrl+V: the copied settings onto the open photo in the editor; in the Workbench, onto every selected photo."""
+        if self.lighttable_active():
+            paths = self._lighttable.selected_paths()
+            if not paths:
+                self.controller.notice.emit("Select the photos to paste the settings onto")
+                return
+            self._lighttable_paste(paths)
+            return
+        self.controller.paste_settings()
 
     def _on_advanced_preset_edit(self, name: str) -> None:
         look = self.controller.look_preset(name)
@@ -4434,6 +4696,7 @@ class AppWindow(QMainWindow):
         self._diffuse_tool.set_values(self.controller._dif_values())
         self._tone_eq_tool.set_values(self.controller._teq_values())
         self._color_balance_tool.set_values(self.controller._cbr_values())
+        self._contrast_eq_tool.set_values(self.controller._ce_values())
         self._canister_tool.set_values(
             state.wm_film, state.wm_texture, state.wm_size, state.wm_position, state.wm_info, state.wm_camera, state.wm_lens
         )
@@ -4970,6 +5233,25 @@ class AppWindow(QMainWindow):
             self._peaking_timer.stop()
             self._image_view.set_peaking_overlay(None)
 
+    def _bar_icon(self, button: QPushButton, name: str, label: str) -> None:
+        """A button under the picture shows a PNG icon (assets/icon, loaded from the file, not drawn) instead of words; the words are its tooltip and its accessible name. It is
+        made again when a theme is put in force, since a dark theme wants the light glyph."""
+        button.setAccessibleName(label)
+        button.setFixedSize(34, 26)
+        button.setIconSize(QSize(22, 22))
+        button.setIcon(panel_icons.file_icon(name))
+        self._bar_buttons = getattr(self, "_bar_buttons", [])
+        self._bar_buttons.append((button, name))
+        if len(self._bar_buttons) == 1:
+            theme_runtime.HOOKS.append(self._refresh_bar_icons)
+
+    def _refresh_bar_icons(self) -> None:
+        try:
+            for button, name in self._bar_buttons:
+                button.setIcon(panel_icons.file_icon(name))
+        except RuntimeError:        # the window is gone (a test closed it)
+            pass
+
     def _peaking_anchor_x(self) -> int:
         """Where the slider sits: centred over the Peaking button, in the image view's coordinates."""
         btn = self._peaking_btn
@@ -5087,6 +5369,37 @@ class AppWindow(QMainWindow):
     def _on_histogram_log_toggled(self, on: bool) -> None:
         app_settings.save({"histogram_log": bool(on)})
         self._histogram_panel.set_log(on)
+        self._refresh_mini_histogram()
+
+    def _on_wb_panel_toggled(self, open_: bool) -> None:
+        """The White Balance panel was shut or opened: with the mini histogram on, the histogram shrinks into its small form under the title, or grows back."""
+        if self._morph is None or not self._hist_mini_btn.isChecked():
+            return
+        self._refresh_mini_histogram()
+        if open_:
+            self._morph.open(animate=True)
+        else:
+            self._morph.shut(animate=True)
+
+    def _on_histogram_mini_toggled(self, on: bool) -> None:
+        app_settings.save({"histogram_mini": bool(on)})
+        if self._morph is None:
+            return
+        self._refresh_mini_histogram()
+        if on and not self._wb_panel.is_open():
+            self._morph.shut(animate=True)
+        elif not on:
+            self._morph.open(animate=True)
+
+    def _refresh_mini_histogram(self) -> None:
+        """Give the small histogram the picture's histogram, in the big one's mode (Color / Exposure) and Log setting."""
+        state = self.controller.state
+        mini = self._mini_histogram
+        if state.histogram:
+            mini.set_mode("exposure" if self._exposure_btn.isChecked() else "color")
+            mini.set_log(self._hist_log_btn.isChecked())
+            mini.set_data(state.histogram, state.luminance_histogram)
+            self._morph.data_arrived()
 
     def _on_histogram_style(self, style: str, save: bool = True) -> None:
         if style not in HISTOGRAM_STYLES:
@@ -5135,6 +5448,7 @@ class AppWindow(QMainWindow):
     def _on_mode_button_clicked(self, button: QPushButton) -> None:
         mode = "exposure" if button is self._exposure_btn else "color"
         self._histogram_panel.set_mode(mode)
+        self._refresh_mini_histogram()
         self._hist_split_btn.setEnabled(mode == "color" and not self.controller.is_black_and_white())
         if mode != "exposure":
             self._image_view.set_range_overlay(None)
@@ -5164,10 +5478,25 @@ class AppWindow(QMainWindow):
         self._sidebar_scroll.verticalScrollBar().setValue(0)
         for tab_id, panel in self._tool_tab_panels().items():
             if panel.isAncestorOf(widget):
+                if tab_id == "scan" and not self.scan_tab_enabled():
+                    return
                 if not panel._is_open:
                     self._tool_rail.set_tab_checked(tab_id, True)
                     self._on_tool_tab_toggled(tab_id, True)
                 return
+
+    def scan_tab_enabled(self) -> bool:
+        return bool(app_settings.get("scan_tab"))
+
+    def _apply_tab_settings(self) -> None:
+        """Settings > General: the Scan tab shown or put away, and whether the rail widens on hover to show the tabs' names or stays icons only."""
+        self._tool_rail.set_expand_on_hover(bool(app_settings.get("tabs_expand_on_hover")))
+        show = self.scan_tab_enabled()
+        if not show and self._scan_panel._is_open:
+            self._tool_rail.set_tab_checked("scan", False)
+            self._on_tool_tab_toggled("scan", False)
+        self._tool_rail.set_tab_visible("scan", show)
+        self._scan_panel.setVisible(show)         # (with the modules stacked in one column there is no rail: the whole tab goes)
 
     def go_to_tool_tab(self, tab_id: str) -> None:
         """Ctrl+1 ... Ctrl+9: open that tool tab (Enabled modules, Convert, Frame & Clean, Tone, Color, Detail, Finish, Roll Card, Plugins), closing the one that was open. Nothing in the
@@ -5175,6 +5504,14 @@ class AppWindow(QMainWindow):
         if self.lighttable_active() or tab_id not in self._tab_actions:
             return
         if tab_id not in ("active", "quick") and tab_id not in self._tool_tab_panels():
+            return
+        if tab_id == "scan" and not self.scan_tab_enabled():
+            return
+        layout = getattr(self, "_theme_layout", None)
+        if layout is not None and layout.stacked:       # (every tab is open, in one column, with no rail: the key takes the column to that tab)
+            panel = self._tool_tab_panels().get(tab_id)
+            if panel is not None and not panel.isHidden():
+                self._sidebar_scroll.ensureWidgetVisible(panel, 0, 0)
             return
         if tab_id == "plugins" and not self._tool_rail.tab_visible("plugins"):
             return
@@ -5496,6 +5833,11 @@ class AppWindow(QMainWindow):
         if self._search_panel._is_open:
             self._search_panel.set_open(False)
             back, self._tab_before_search = self._tab_before_search, ""
+            layout = getattr(self, "_theme_layout", None)
+            if layout is not None and layout.stacked:       # (no rail: every tab opens again)
+                for panel in panels.values():
+                    panel.set_open(True)
+                return
             if reopen and back in self._tool_rail._buttons:
                 self._tool_rail._buttons[back].click()
 
@@ -5822,6 +6164,7 @@ class AppWindow(QMainWindow):
             self._index_worker.wait(5000)
         self._lighttable.shutdown()
         self._slideshow.shutdown()
+        self._maps.shutdown()
         self._peaking_timer.stop()
         for worker in self._peaking_workers:
             worker.wait(5000)

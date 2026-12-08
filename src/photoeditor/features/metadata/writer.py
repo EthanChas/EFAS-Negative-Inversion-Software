@@ -532,8 +532,7 @@ def _merged_exif_and_payload(
     if payload.capture_date is not None:
         _demote_scan_datetime(merged)
 
-    if payload.gps_latitude is not None and payload.gps_longitude is not None:
-        strip_scan_gps(merged)
+    strip_scan_gps(merged)      # (a camera's own GPS is never kept: it is where the scan was made; a place chosen in the app is added below)
 
     _clear_overridden_gear(merged, payload)
     custom = _build_custom_exif(payload)

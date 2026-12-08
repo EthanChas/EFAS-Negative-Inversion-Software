@@ -47,7 +47,29 @@ _SCRIPT = textwrap.dedent(r'''
     hist = win._histogram_panel
     scroll = win._sidebar_scroll
     assert not scroll.widget().isAncestorOf(win._wb_panel) and not scroll.widget().isAncestorOf(hist)
-    assert scroll.widget().isAncestorOf(win._stats_panel) and scroll.widget().isAncestorOf(win._tool_rail), "the figures and tools scroll"
+    assert scroll.widget().isAncestorOf(win._tool_rail), "the tools scroll"
+    # the figures under the graph are part of the histogram panel now: a fold ("Readings", shut to begin with) inside it, not in the scrolling part
+    assert win._wb_panel.isAncestorOf(win._stats_panel) and not scroll.widget().isAncestorOf(win._stats_panel)
+    assert win._readings_fold.is_closed() and win._readings_fold._title.text() == "Readings", "a dropdown, shut until opened"
+    assert not win._stats_panel.isVisible()
+    win._readings_fold.set_closed(False); pump(0.6)
+    assert win._stats_panel.isVisible() and win._stats_panel.height() > 60, ("opened: the figures show under the graph", win._stats_panel.isVisible(), win._stats_panel.height(), win._readings_fold.is_closed(), win._readings_fold.isVisible(), win._wb_panel.height(), win._wb_panel.isVisible())
+    assert S.get("folded_sections").get("histogram/Readings") is False, "and it is remembered"
+    win._readings_fold.set_closed(True); pump(0.6)
+    assert not win._stats_panel.isVisible() and S.get("folded_sections").get("histogram/Readings") is True
+    # the whole histogram panel closes to its title bar and opens again; the search box stays, and the state is remembered
+    assert win._wb_panel._expanded and S.get("histogram_open") is True and win._wb_panel.is_pinned(), "open to begin with, and not closed by hover-open mode"
+    open_height = win._frozen_top.height()
+    win._wb_panel._header.arrow_button.click(); pump(0.9)
+    assert not win._wb_panel._expanded and win._wb_panel._body_container.height() < 5 and S.get("histogram_open") is False, "shut: the body of the panel is squeezed away"
+    assert win._frozen_top.height() < open_height - 90, ("the frozen part shrank to the title bar and the mini histogram's strip (100 px) under it", open_height, win._frozen_top.height())
+    assert win._wb_panel.shut_slot().height() == 100, "(the small histogram is the shut panel's picture, with the little histogram icon on, which is the default)"
+    assert win._module_search_edit.isVisible() and win._module_search_edit.mapTo(win, QPoint(0, 0)).y() < win._tool_rail.mapTo(win, QPoint(0, 0)).y(), "the search box is still above the tools"
+    win._wb_panel._header.arrow_button.click(); pump(0.9)
+    assert win._wb_panel._expanded and win._wb_panel._body_container.height() > 100 and S.get("histogram_open") is True and win._frozen_top.height() >= open_height - 5, "open again"
+    # the search box is frozen with the graph, like the header row of a spreadsheet
+    edit = win._module_search_edit
+    assert not scroll.widget().isAncestorOf(edit) and edit.isVisible() and edit.mapTo(win, QPoint(0, 0)).y() > hist.mapTo(win, QPoint(0, 0)).y(), "under the graph, outside the scrolling part"
     win._tool_rail._buttons["negative"].click(); pump(0.9)
     for m in win._negative_panel.findChildren(type(win._wb_panel)):
         m.set_expanded(True)
@@ -55,8 +77,10 @@ _SCRIPT = textwrap.dedent(r'''
     bar = scroll.verticalScrollBar()
     assert bar.maximum() > 0, "there is something to scroll"
     top = hist.mapTo(win, QPoint(0, 0))
+    edit_top = edit.mapTo(win, QPoint(0, 0))
     bar.setValue(bar.maximum()); pump(0.3)
     assert hist.mapTo(win, QPoint(0, 0)) == top and hist.isVisible() and hist.height() > 100, "the graph did not move"
+    assert edit.mapTo(win, QPoint(0, 0)) == edit_top and edit.isVisible(), "nor did the search box"
     bar.setValue(0)
 
     # --- Log and Split

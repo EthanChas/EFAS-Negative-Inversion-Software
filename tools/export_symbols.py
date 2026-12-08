@@ -41,6 +41,13 @@ def main() -> None:
     app.setStyle("Fusion")
     app.setFont(QFont(THEME.font_family, THEME.font_size_base))
     app.setStyleSheet(load_stylesheet(THEME))
+    kept = {}                                   # the PNG icons the program loads (bar-*.png) and their README section live in this folder too: they are not exports, keep them
+    for f in os.listdir(OUT) if os.path.isdir(OUT) else []:
+        if f.startswith("bar-") and f.endswith(".png"):
+            kept[f] = open(os.path.join(OUT, f), "rb").read()
+    old_readme = open(os.path.join(OUT, "README.md"), encoding="utf-8").read() if os.path.isfile(os.path.join(OUT, "README.md")) else ""
+    marker = "\n## PNG icons the program loads"
+    kept_readme = old_readme[old_readme.index(marker):] if marker in old_readme else ""
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(os.path.join(OUT, "native"))
     notes: list = []
@@ -103,7 +110,9 @@ def main() -> None:
         lines.append(f"| `{name}.png` | `{where}` | {what} | {size} |")
     lines += ["", "`canisters/` holds the film-canister images used by the Watermark tab (Fomapan 200, Ilford Delta 400, Kodak Gold 200, each in plastic, aluminium and scuffed finishes).", ""]
     with open(os.path.join(OUT, "README.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        f.write("\n".join(lines) + kept_readme)
+    for f, data in kept.items():
+        open(os.path.join(OUT, f), "wb").write(data)
     print(f"{len(notes)} symbols and {len(os.listdir(os.path.join(OUT, 'canisters')))} canister images written to {OUT}")
     os._exit(0)
 

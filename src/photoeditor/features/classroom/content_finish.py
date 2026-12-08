@@ -152,7 +152,7 @@ Choose what to export: the **current image**, the **keepers** (the photos you ma
 
 ## Where it goes and what it is called
 
-You choose a destination **folder**, or have the files go in a subfolder **beside each original** (named Export unless you change it). **Date subfolders (DD-MM-YYYY)** file by the day of each photo. **Folder per preset** keeps presets of the same format apart. A file **name pattern** builds the name from tokens: `{name}` (the original's name), `{n}` (a running number), `{date}`, `{w}` and `{h}` (the size), `{format}`, `{roll}` and `{frame}` (from the Roll Card). You can add a **prefix** or **suffix** to a preset, too. If a file of that name already exists, EFAS by default **renames** the new one (adding `_1` and so on); you can choose to skip it or overwrite it.
+You choose a destination **folder**, or have the files go in a subfolder **beside each original** (named Export unless you change it). **Date subfolders (DD-MM-YYYY)** file by the day of each photo. **Folder per preset** keeps presets of the same format apart: each preset's files go in a folder named after it in capitals (SOCIAL, REGULAR, PRINT), inside the date folder when date subfolders are on. A file **name pattern** builds the name from tokens: `{name}` (the original's name), `{n}` (a running number), `{date}`, `{w}` and `{h}` (the size), `{format}`, `{roll}` and `{frame}` (from the Roll Card). You can add a **prefix** or **suffix** to a preset, too. If a file of that name already exists, EFAS by default **renames** the new one (adding `_1` and so on); you can choose to skip it or overwrite it.
 
 ## Quick Export
 
