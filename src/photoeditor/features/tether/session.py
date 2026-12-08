@@ -227,7 +227,8 @@ class TetherSession:
             goto(offset)
 
         converged = False
-        for _round in range(12):
+        narrowing = False           # a peak has been found at a wide stride and the window is being closed in on it
+        for _round in range(20):
             offsets = [centre + k * stride for k in (-2, -1, 0, 1, 2)]
             values = []
             for number, o in enumerate(offsets):
@@ -238,6 +239,9 @@ class TetherSession:
                 values.append(reading)
             peak = max(values)
             if peak <= 1e-9 or (peak - min(values)) / peak < focusreturn.FLAT:
+                if narrowing:
+                    top, converged = centre, True   # flat at the fine stride, with the peak found just before: this is the top
+                    break
                 if stride >= 64:
                     break           # flat even at a wide stride: this part of the range has nothing to tell
                 stride *= 2         # the window is inside the noise: a wider one
@@ -246,9 +250,13 @@ class TetherSession:
             if i in (0, len(values) - 1):
                 centre = offsets[i]  # the top is outside the window: move the window there and look again, with bigger strides while it keeps climbing
                 stride = min(stride * 2, 32)
+                narrowing = False
                 continue
             vertex = focusreturn.parabola_top(offsets, values)
             top = offsets[i] if vertex is None else min(max(vertex, offsets[1]), offsets[-2])
+            if stride > 2:
+                centre, stride, narrowing = int(round(top)), max(2, stride // 2), True   # a peak seen at a wide stride is only roughly placed: close in on it before saying it is found
+                continue
             converged = True
             break
         if top is None:

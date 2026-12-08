@@ -38,7 +38,7 @@ def spelled_like_library(path: str, roots: list[str]) -> str:
         return path
     base, root = best
     rest = here[len(base):].lstrip("\\/")
-    return (root if root.endswith(("/", "\\")) else root + "\\") + rest
+    return (root if root.endswith(("/", "\\")) else root + os.sep) + rest      # os.sep: what the scan joins with (a backslash on Windows, a slash on Linux and macOS)
 
 
 def date_folder_name(when: float) -> str:
