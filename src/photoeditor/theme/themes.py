@@ -59,7 +59,7 @@ def bundled_folder() -> str:
 
 
 def bundled_specs() -> list[ThemeSpec]:
-    """The themes that come with the program as files: NegPy, Lightroom. They are offered beside the built-in ones, are named "bundled:<folder>", and cannot be removed."""
+    """The themes that come with the program as files (NegPy). They are offered beside the built-in ones, are named "bundled:<folder>", and cannot be removed."""
     folder = bundled_folder()
     out: list[ThemeSpec] = []
     try:

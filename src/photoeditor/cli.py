@@ -1,10 +1,11 @@
-"""EFAS from the command line: convert photos with their saved edits, list export presets, report on a photo or a roll, and merge scans, with no window.
+"""EFAS from the command line: convert photos with their saved edits, list export presets, report on a photo or a roll, merge and stitch scans, with no window.
 
     python -m photoeditor convert ROLL_FOLDER --preset "Print" --out OUT_FOLDER
     python -m photoeditor presets
     python -m photoeditor info IMG_0001.CR2
     python -m photoeditor check-roll ROLL_FOLDER
     python -m photoeditor merge --bracket A.CR2 B.CR2 C.CR2 --times 0.01 0.04 0.16 --out merged.tif
+    python -m photoeditor stitch TILE1.tif TILE2.tif TILE3.tif --out whole.tif
 
 It reads the same data folder as the editor (edits, film bases, export presets), so a roll set up in the editor converts here exactly as it would
 there. The packaged Windows app has no console, so use these from a source install. Exit status: 0 done, 1 some photos failed, 2 bad arguments.
@@ -15,7 +16,7 @@ import json
 import os
 import sys
 
-COMMANDS = ("convert", "presets", "info", "check-roll", "merge", "version")
+COMMANDS = ("convert", "presets", "info", "check-roll", "merge", "stitch", "version")
 
 
 class UsageError(Exception):
@@ -239,6 +240,21 @@ def cmd_merge(args) -> int:
     return 0
 
 
+def cmd_stitch(args) -> int:
+    from .features.stitching import job, logic
+
+    paths = _collect(args.tiles, False)
+    out = args.out or job.suggested_output(paths[0])
+    try:
+        info = job.run(paths, out, even_exposure=not args.no_even, progress=None if args.quiet else (lambda i, n, text: _out(f"[{i + 1}/{n}] {text}")))
+    except logic.StitchError as exc:
+        _out(str(exc))
+        return 1
+    _out(info["summary"])
+    _out(f"Saved {info['path']}")
+    return 0
+
+
 def cmd_version(args) -> int:
     import photoeditor
 
@@ -286,6 +302,12 @@ def build_parser() -> argparse.ArgumentParser:
     m.add_argument("--no-align", action="store_true", help="do not correct small movements between scans")
     m.add_argument("--quiet", action="store_true")
     m.set_defaults(run=cmd_merge)
+    st = sub.add_parser("stitch", help="join overlapping tiles of one big negative into one 16-bit picture")
+    st.add_argument("tiles", nargs="+", help="the tiles, in any order")
+    st.add_argument("--out", help="the stitched TIFF to write")
+    st.add_argument("--no-even", action="store_true", help="do not even out the brightness between tiles")
+    st.add_argument("--quiet", action="store_true")
+    st.set_defaults(run=cmd_stitch)
     sub.add_parser("version", help="print the version").set_defaults(run=cmd_version)
     return p
 

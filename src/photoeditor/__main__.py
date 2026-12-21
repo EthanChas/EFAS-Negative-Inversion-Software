@@ -1,4 +1,3 @@
-import os
 import sys
 
 
@@ -16,7 +15,6 @@ def main() -> None:
     from . import startup_screen
     from .features.settings import logic as settings
 
-    first_run = not os.path.isfile(settings.settings_path())        # no settings saved yet: this is the first time EFAS starts (or EFAS_FORCE_WELCOME says to ask)
     splash = startup_screen.launch(settings.load())
     from . import assets_check
 
@@ -69,10 +67,6 @@ def main() -> None:
     window.controller.daily_backup()
     window.showMaximized()
     window.restore_session()
-    if first_run or os.environ.get("EFAS_FORCE_WELCOME"):
-        from PyQt6.QtCore import QTimer
-
-        QTimer.singleShot(400, window.show_welcome)        # (once the window has been drawn)
     startup_screen.dismiss(splash)     # the screen finishes its sequence and fades away
     if found.problems:
         applog.logger().warning("Files of the program are missing or broken: %s", "; ".join(found.problems))

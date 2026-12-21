@@ -2,9 +2,9 @@
 
 After NegPy's modules, the titled groups of controls inside a module (FILM BASE, SCAN QUALITY, METERING, WHITE / BLACK POINT and so on) fold. Each title has a chevron beside it: click the chevron or the title and the group closes to its title, click again and it opens. A closed group stays closed the next time you start EFAS (the choice is kept per section in the settings, `folded_sections`).
 
-- **Which modules.** Negative, Lab Look, Crop & Rotate, Edge Bleed, Watermark and Canister Watermark, the ones with several groups. A module with one group has no sections.
+- **Which modules.** Lab Look, Crop & Rotate, Edge Bleed, Watermark and Canister Watermark, the ones with several groups. A module with one group has no sections.
 - **Groups that are not in use go away.** Negative shows only the controls that belong to the conversion you chose: with the Noritsu look the NORITSU LOOK group is there and WHITE / BLACK POINT is not (that one is Original's); a group with nothing showing in it is not shown at all, rather than a title over an empty space.
-- **COLOR TRIM starts closed** in Negative (its Scanning light button stays on the title's row); the other groups start open.
+- **The Negative module** has its own version of this: numbered steps that fold the same way (see negative-module-layout.md). Colour trim and Advanced start closed there.
 - **Dropdowns.** Dropdowns with three or more choices have ‹ and › either side that step to the neighbouring choice (and wrap past the ends) without opening the list, and the white / black point Channel choice is one row of buttons, All, Red, Green and Blue.
 - **Opening and closing is smooth.** A section (and a module, under its header) slides open and shut with its controls held at full size inside a clip that moves around them, so nothing inside squashes or shivers on the way and it ends on exactly the height it was heading for (`desktop/view/slide.py`).
 

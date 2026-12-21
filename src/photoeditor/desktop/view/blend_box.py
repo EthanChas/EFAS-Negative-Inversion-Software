@@ -55,6 +55,8 @@ class BlendBox(QWidget):
     draw_requested = pyqtSignal(str)      # a shape kind to draw for this module
     edit_toggled = pyqtSignal(bool)       # edit the module's mask on the picture
     show_toggled = pyqtSignal(bool)       # show the module's mask on the picture
+    availability = pyqtSignal(bool, str)  # whether the module has a mask on (its blend is Uniformly or Drawn mask) and which kind, for the toggle in the module's header
+    shown_changed = pyqtSignal(bool)      # the mask is (or is no longer) on the picture, whoever asked: the header's toggle follows
 
     def __init__(self, key: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -199,6 +201,7 @@ class BlendBox(QWidget):
         for w in (self._mode, self._mask, self._invert, self._opacity, *self._sliders.values()):
             w.blockSignals(False)
         self._show_parts()
+        self._announce_availability()
 
     def set_editing(self, editing: bool, showing: bool) -> None:
         for button, on in ((self._edit, editing), (self._show, showing)):
@@ -206,6 +209,23 @@ class BlendBox(QWidget):
             button.setChecked(on)
             button.blockSignals(False)
         self._show.setIcon(QIcon(panel_icons.pixmap("mask-eye" if showing else "mask-eye", 16, THEME.text_primary)))
+        self.shown_changed.emit(bool(showing))
+
+    def describe(self) -> tuple[bool, str]:
+        """(whether the module has a mask on, the tip for the header's toggle: what it shows and which kind of mask it is, as darktable's mask toggle says on hover)."""
+        blend = self.blend()
+        if not blend.active():
+            return False, ""
+        if blend.uses_mask():
+            name = self._mask.currentText() if blend.mask_id else ""
+            kind = f"drawn mask '{name}'" if blend.mask_id and name else "drawn mask (no shape chosen yet: everywhere)"
+        else:
+            kind = f"uniform, {blend.opacity:g}%"
+        return True, f"Show this module's mask on the picture: yellow where it acts. Mask: {kind}."
+
+    def _announce_availability(self) -> None:
+        if not self._building:
+            self.availability.emit(*self.describe())
 
     def _show_parts(self) -> None:
         mode = self._mode.currentData()
@@ -230,6 +250,7 @@ class BlendBox(QWidget):
         self._settle_timer.stop()
         self._pending = None
         self.changed.emit(self.blend())
+        self._announce_availability()
 
     def _slider_moved(self, _value=None) -> None:
         blend = self.blend()

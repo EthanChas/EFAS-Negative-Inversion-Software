@@ -302,23 +302,7 @@ class RetouchPanel(CollapsiblePanel):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(
             "Retouch",
-            help_text=(
-                "Retouch, ported from darktable: remove spots and blemishes, or work on skin, with shapes drawn on the picture.\n\n"
-                "RETOUCH TOOLS: choose what the shape will do - blur, fill (a colour, or erase), clone (copy from a source) or heal (copy, then match the colours round it) - then press a shape "
-                "button (brush, path, ellipse, circle; Ctrl+click keeps drawing) and click on the picture. For clone and heal drag the dashed copy of the shape to where it should copy from; "
-                "Shift+click before placing sets the source of the next shapes (kept the same distance from each), Ctrl+Shift+click one source for all (while drawing a path, Shift+click is a sharp corner: use "
-                "Alt+click and Ctrl+Alt+click for the source). Ctrl+click an algorithm to change the "
-                "picked shape (clone and heal swap, blur and fill swap). The eye shows the shapes of this scale on the picture to move and reshape (scroll: size, Shift+scroll: feather, "
-                "Ctrl+scroll: opacity).\n\n"
-                "WAVELET DECOMPOSE: the bar splits the picture into scales. Box 0 is the picture as it is, 1 to N are layers of detail from fine to coarse, and the lighter box after them is the "
-                "residual (the broad colour and light left over). A shape acts on the scale you are on when you draw it - heal a blemish's colour on the residual and its texture on scale 1 or 2. "
-                "Click a box to work on that scale (the dot). Drag the bottom arrow to set how many scales there are; drag the top arrow to merge the scales from there on into one layer. "
-                "The line along the top of a box says the scale is visible at this size of picture; the orange line along the bottom says it has shapes. The buttons: display the wavelet "
-                "scale you are on; paste/cut shapes between scales; display where the shapes act; switch the shapes off for a moment. Scales are counted in the pixels of the picture being "
-                "made, so the small editing preview shows a wider area per scale than the export: check at 100%.\n\n"
-                "PREVIEW SINGLE SCALE: a detail layer is mostly grey, so it is shown through levels (black point, middle, white point); the button beside them fits them to the layer.\n\n"
-                "SHAPES: the blur type and radius, or the fill mode, colour and brightness, of the picked shape, and its opacity."
-            ),
+            # (its (?) is the sectioned help in features/modulehelp/logic.py)
             collapsible=True,
             start_expanded=False,
             parent=parent,
@@ -390,6 +374,9 @@ class RetouchPanel(CollapsiblePanel):
         self._cut.clicked.connect(self._cut_scale)
         self._show_mask = tool_button("mask-eye", "display masks", checkable=True)
         self._show_mask.toggled.connect(lambda on: self._view_toggled("mask", on))
+        header_mask = self.enable_mask_button()      # darktable's mask toggle in the module header: the same view as "display masks" below; there while the module has shapes
+        header_mask.setToolTip("Show Retouch's shapes as a mask on the picture")
+        header_mask.toggled.connect(self._show_mask.setChecked)
         self._suppress = tool_button("mask-eye-off", "temporarily switch off shapes", checkable=True)
         self._suppress.toggled.connect(lambda on: self._view_toggled("suppress", on))
         tools.addWidget(self._view_scale)
@@ -509,6 +496,7 @@ class RetouchPanel(CollapsiblePanel):
             for a, b in self._algo.items():
                 b.setChecked(a == algo)
             self._count.setText(str(len(s.forms)))
+            self.set_mask_available(bool(s.forms), "Show Retouch's shapes as a mask on the picture")
             shapes: dict[int, int] = {}
             for f in s.forms:
                 shapes[f.scale] = shapes.get(f.scale, 0) + 1
@@ -552,6 +540,7 @@ class RetouchPanel(CollapsiblePanel):
             b.blockSignals(True)
             b.setChecked(view == name)
             b.blockSignals(False)
+        self.set_mask_shown(view == "mask")
         self._levels_box.setVisible(view == "scale")
 
     def view(self) -> str:
@@ -592,6 +581,8 @@ class RetouchPanel(CollapsiblePanel):
                     b.blockSignals(True)
                     b.setChecked(False)
                     b.blockSignals(False)
+        if name == "mask" or on:
+            self.set_mask_shown(name == "mask" and on)       # the header's toggle follows the view
         self._levels_box.setVisible(name == "scale" and on)
         if name == "scale" and on and self._settings.num_scales == 0:
             self.set_note("Drag the bottom arrow of the bar to split the picture into wavelet scales; then click a box to look at that scale.")

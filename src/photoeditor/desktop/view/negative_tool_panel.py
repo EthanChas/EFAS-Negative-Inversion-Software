@@ -2,9 +2,9 @@ import dataclasses
 
 import numpy as np
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPropertyAnimation, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QInputDialog, QLabel, QMenu, QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from ...features.densitometry.quality import COLOURS as QUALITY_COLOURS
 from ...features.negative import lightsource, printengine
@@ -15,15 +15,30 @@ from ...features.negative.logic import FILM_TYPE_LABELS, FILM_TYPES, ProcessMode
 from ...features.negative.metering import DEFAULT_BUFFER, MAX_BUFFER, Metering
 from ...theme.tokens import THEME
 from .collapsible_panel import CollapsiblePanel
-from .dividers import add_divider
 from . import panel_icons
 from .segmented import SegmentedControl, add_steppers_in
 from .slider_row import SliderRow
+from .step_section import StepSection
 
 _MODE_LABELS = {
     ProcessMode.C41: "C41 (color negative)",
     ProcessMode.BW: "B&W negative",
     ProcessMode.E6: "E6 / already a positive",
+}
+# the Method slider: (what the segment shows, the conversion's name, its key). The names are what a combo box's items said before the slider replaced it.
+_CONVERSIONS = (
+    ("NegPy", "NegPy Conversion (film & paper)", "print"),
+    ("Original", "Original (stretch)", "standard"),
+    ("0.56", "NegPy 0.56 (old)", "negpy056"),
+    ("Noritsu", "Noritsu look (noritsu-tool)", "noritsu"),
+    ("darktable", "darktable negadoctor", "darktable"),
+)
+_CONVERSION_NOTES = {
+    "print": ("recommended", "Treats the film, the scene and the paper separately. The most natural colour."),
+    "standard": ("simple", "Stretches each colour channel between its darkest and lightest readings. Predictable."),
+    "negpy056": ("old NegPy", "NegPy's own conversion as version 0.56 made it, for matching earlier work."),
+    "noritsu": ("lab look", "The warm, contrasty look of a Noritsu minilab scan."),
+    "darktable": ("manual", "darktable's negadoctor: dropper-driven, its settings read off the picture or set by hand."),
 }
 _PREVIEW_THROTTLE_MS = 33
 _SETTLE_DEBOUNCE_MS = 200
@@ -94,35 +109,46 @@ class NegativeToolPanel(CollapsiblePanel):
         body = self.body()
         body.setSpacing(THEME.space_sm)
 
+        root = body      # (the panel's own column: the status card, the Invert button and the steps go in it; `body` is the step being filled)
+        self._steps: list[StepSection] = []
+
+        # What EFAS found, in one card, with the button that reads the scan again; under it the Invert button.
+        status = QFrame()
+        status.setObjectName("negstatus")
+        status.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        status.setStyleSheet(f"#negstatus {{ border: 1px solid {THEME.border_color}; background: {THEME.bg_input}; }}")
+        status_row = QHBoxLayout(status)
+        status_row.setContentsMargins(8, 6, 8, 6)
+        status_row.setSpacing(THEME.space_md)
+        self._result_label = QLabel("Not detected yet.")
+        self._result_label.setWordWrap(True)
+        status_row.addWidget(self._result_label, 1)
+        self._detect_btn = QPushButton("Detect")
+        self._detect_btn.setToolTip("Read the scan again (only the cropped area, if there is a crop) and show what film it looks like. Changes nothing.")
+        self._detect_btn.clicked.connect(self.detect_requested)
+        status_row.addWidget(self._detect_btn)
+        root.addWidget(status)
+
+        self._invert_btn = QPushButton("Invert to Positive")
+        self._invert_btn.setCheckable(True)
+        self._invert_btn.toggled.connect(self.inverted_toggled)
+        root.addWidget(self._invert_btn)
+
+        # Step 1: what film it is. An animated slider: the highlight glides to the choice.
+        body = self._add_step(root, "Film")
         type_row = QHBoxLayout()
         type_row.setSpacing(THEME.space_sm)
         type_label = QLabel("Film type")
         type_label.setFixedWidth(80)
         type_row.addWidget(type_label)
-        self._type_combo = QComboBox()
-        for film_type in FILM_TYPES:
-            self._type_combo.addItem(FILM_TYPE_LABELS[film_type], film_type)
+        self._type_combo = SegmentedControl(padding=4)
+        for film_type, short in zip(FILM_TYPES, ("Auto", "Colour", "B&W", "Slide")):
+            self._type_combo.addItem(short, film_type, tip=FILM_TYPE_LABELS[film_type], full=FILM_TYPE_LABELS[film_type])
         self._type_combo.currentIndexChanged.connect(self._on_type_changed)
         type_row.addWidget(self._type_combo, 1)
         body.addLayout(type_row)
 
-        self._detect_btn = QPushButton("Detect")
-        self._detect_btn.clicked.connect(self.detect_requested)
-        body.addWidget(self._detect_btn)
-
-        self._result_label = QLabel("Not detected yet.")
-        self._result_label.setProperty("role", "hint")
-        self._result_label.setWordWrap(True)
-        body.addWidget(self._result_label)
-
-        self._invert_btn = QPushButton("Invert to Positive")
-        self._invert_btn.setCheckable(True)
-        self._invert_btn.toggled.connect(self.inverted_toggled)
-        body.addWidget(self._invert_btn)
-
-        base_title = QLabel("FILM BASE")
-        base_title.setProperty("role", "subtitle")
-        body.addWidget(base_title)
+        body = self._add_step(root, "Film base")
         base_row = QHBoxLayout()
         base_row.setSpacing(THEME.space_sm)
         self._base_btn = QPushButton("Sample Film Base")
@@ -164,6 +190,8 @@ class NegativeToolPanel(CollapsiblePanel):
         body.addWidget(self._quality_detail)
         self.set_quality(None)
 
+        body = self._add_step(None, "Advanced", open_=False)       # (filled here, put at the end of the column once the other steps are in)
+        advanced_step = self._steps[-1]
         inv_title = QLabel("INVERSION METHOD")
         inv_title.setProperty("role", "subtitle")
         body.addWidget(inv_title)
@@ -204,19 +232,14 @@ class NegativeToolPanel(CollapsiblePanel):
         self._advanced.toggled.connect(self.advanced_toggled)
         body.addWidget(self._advanced)
 
-        conv_title = QLabel("CONVERSION")
-        conv_title.setProperty("role", "subtitle")
-        body.addWidget(conv_title)
+        body = self._add_step(root, "Conversion")
         conv_row = QHBoxLayout()
         conv_label = QLabel("Method")
         conv_label.setFixedWidth(80)
         conv_row.addWidget(conv_label)
-        self._conversion = QComboBox()
-        self._conversion.addItem("NegPy Conversion (film & paper)", "print")
-        self._conversion.addItem("Original (stretch)", "standard")
-        self._conversion.addItem("NegPy 0.56 (old)", "negpy056")
-        self._conversion.addItem("Noritsu look (noritsu-tool)", "noritsu")
-        self._conversion.addItem("darktable negadoctor", "darktable")
+        self._conversion = SegmentedControl(padding=3)
+        for short, full, key in _CONVERSIONS:
+            self._conversion.addItem(short, key, full=full)
         self._conversion.setToolTip(
             "NegPy Conversion treats the film, the scene and the paper separately: it takes out the dyes' crosstalk, puts back part of the film's toe and shoulder, balances the "
             "channels, and prints through a paper curve with a toe and a shoulder, so highlights roll off instead of clipping. Original is the earlier conversion: it "
@@ -232,6 +255,19 @@ class NegativeToolPanel(CollapsiblePanel):
         self._conversion.currentIndexChanged.connect(self._on_conversion_changed)
         conv_row.addWidget(self._conversion, 1)
         body.addLayout(conv_row)
+        self._conv_info = QLabel("")        # what the chosen method is, under the slider; it fades in when the choice changes
+        self._conv_info.setWordWrap(True)
+        self._conv_info.setTextFormat(Qt.TextFormat.RichText)
+        self._conv_info.setProperty("role", "hint")
+        self._conv_info.setMinimumHeight(self._conv_info.fontMetrics().lineSpacing() * 4)      # (a name and two lines: a wrapped label inside a fading effect is not given the room its wrapping needs)
+        self._conv_fade = QGraphicsOpacityEffect(self._conv_info)
+        self._conv_info.setGraphicsEffect(self._conv_fade)
+        self._conv_anim = QPropertyAnimation(self._conv_fade, b"opacity", self)
+        self._conv_anim.setDuration(220)
+        self._conv_anim.setStartValue(0.0)
+        self._conv_anim.setEndValue(1.0)
+        body.addWidget(self._conv_info)
+        self._describe_conversion(False)
         film_row = QHBoxLayout()
         film_label = QLabel("Film")
         film_label.setFixedWidth(80)
@@ -366,9 +402,7 @@ class NegativeToolPanel(CollapsiblePanel):
         self._build_noritsu(body)
         self._build_darktable(body)      # (after the Noritsu look, and likewise: its title only shows with its own method)
         # (the Noritsu look's: after the grade rows: its title only shows with the Noritsu look, and what stands under a hidden title belongs to the group above)
-        meter_title = QLabel("METERING")
-        meter_title.setProperty("role", "subtitle")
-        body.addWidget(meter_title)
+        body = self._add_step(root, "Metering")
         self._margin = SliderRow("Margin", min_value=0.0, max_value=MAX_BUFFER, reset_value=DEFAULT_BUFFER)
         self._margin.setToolTip("How much of each edge is left out of the reading (film rebate, sprocket holes). Ignored while a region is drawn.")
         body.addWidget(self._margin)
@@ -444,11 +478,8 @@ class NegativeToolPanel(CollapsiblePanel):
         self._meter_settle_timer.timeout.connect(lambda: self.metering_changed.emit(self._metering))
         self.set_metering(Metering())
 
-        add_divider(body)
-        trim = QLabel("COLOR TRIM")
-        trim.setProperty("role", "subtitle")
+        body = self._add_step(root, "Colour trim", open_=False)
         trim_row = QHBoxLayout()
-        trim_row.addWidget(trim)
         trim_row.addStretch(1)
         self._light_btn = QPushButton("Scanning light...")
         self._light_btn.setToolTip("Start the colour trim from the backlight the negative was photographed on (assumes the camera was set to daylight white balance)")
@@ -486,7 +517,57 @@ class NegativeToolPanel(CollapsiblePanel):
         self._settle_timer.setSingleShot(True)
         self._settle_timer.setInterval(_SETTLE_DEBOUNCE_MS)
         self._settle_timer.timeout.connect(self._on_settled)
+        root.addWidget(advanced_step)
+        self._refresh_steps()
         self._fit_dropdowns()
+
+    def _add_step(self, column, title: str, open_: bool = True) -> "QVBoxLayout":
+        """A numbered, foldable step in `column` (the panel's body; None when it is added later). Returns the step's layout, which is where its controls go."""
+        numbered = [t for t in self._steps if t.title() != "ADVANCED"]
+        number = str(len(numbered) + 1) if title != "Advanced" else "\u2699"
+        step = StepSection(number, title, open_, key=f"negative/{title.lower()}")
+        self._steps.append(step)
+        if column is not None:
+            column.addWidget(step)
+        return step.content
+
+    def restore_folds(self, state: dict, remember) -> None:
+        """Open and close the steps as the person left them (`state`: step key -> closed), and tell `remember(key, closed)` when they fold one."""
+        for step in self._steps:
+            if step.key in state:
+                step.set_open(not state[step.key])
+            step.folded.connect(remember)
+
+    def _step(self, title: str) -> StepSection:
+        return next(s for s in self._steps if s.title() == title.upper())
+
+    def _refresh_steps(self) -> None:
+        """What each step's header says it is set to, and whether it has what it needs (its number lights up)."""
+        if not hasattr(self, "_settle_timer"):      # (the panel is still being built: the last line of __init__ does this once everything is there)
+            return
+        film = self._type_combo.itemText(max(self._type_combo.currentIndex(), 0))
+        self._step("Film").set_summary(film)
+        self._step("Film").set_done(self._type_combo.currentData() != "auto" or "Detected" in self._result_label.text())
+        sampled = self._base_clear.isEnabled()
+        self._step("Film base").set_summary("Sampled" if sampled else "Estimated")
+        self._step("Film base").set_done(sampled)
+        self._step("Conversion").set_summary(self._conversion.itemText(max(self._conversion.currentIndex(), 0)).split(" (")[0])
+        self._step("Conversion").set_done(True)
+        self._step("Metering").set_summary(f"Region" if self._region_btn.isChecked() else "Whole frame")
+        self._step("Metering").set_done(True)
+        self._step("Colour trim").set_summary("Edited" if any(abs(r.value()) > 1e-6 for r in (self._red, self._green, self._blue)) else "None")
+        self._step("Colour trim").set_done(True)
+        self._step("Advanced").set_summary("Curve-informed" if self._engine.currentData() == "curve" else "")
+
+    def _describe_conversion(self, animate: bool = True) -> None:
+        """The line under the Method slider: the chosen conversion's name, what it is for, and a word on how it is meant to be used."""
+        key = self._conversion.currentData() or "print"
+        _short, full, _k = next(c for c in _CONVERSIONS if c[2] == key)
+        badge, text = _CONVERSION_NOTES[key]
+        self._conv_info.setText(f"<b>{full}</b> &nbsp;<i>{badge}</i><br>{text}")
+        if animate and self._conv_info.isVisible():
+            self._conv_anim.stop()
+            self._conv_anim.start()
 
     def _fit_dropdowns(self) -> None:
         """No drop-down sets the panel's width by its longest item (Method and Film did: the panel was wider than its column, so its right side was clipped): each takes the room it is
@@ -507,8 +588,10 @@ class NegativeToolPanel(CollapsiblePanel):
 
     def show_detection(self, mode: ProcessMode) -> None:
         self._result_label.setText(f"Detected: {_MODE_LABELS[mode]}")
+        self._refresh_steps()
 
     def _on_type_changed(self, _index: int) -> None:
+        self._refresh_steps()
         self.film_type_changed.emit(self._type_combo.currentData())
 
     def set_film_type(self, film_type: str) -> None:
@@ -516,6 +599,7 @@ class NegativeToolPanel(CollapsiblePanel):
         self._type_combo.blockSignals(True)
         self._type_combo.setCurrentIndex(max(0, self._type_combo.findData(film_type)))
         self._type_combo.blockSignals(False)
+        self._refresh_steps()
 
     def set_inverted(self, inverted: bool) -> None:
         """Sync the Invert button without emitting anything - used by reset() and after a history revert."""
@@ -532,6 +616,8 @@ class NegativeToolPanel(CollapsiblePanel):
         else:
             self._base_swatch.setStyleSheet(f"background: rgb({rgb[0]},{rgb[1]},{rgb[2]}); border: 1px solid {THEME.border_color};")
             self._base_label.setText("Film base sampled. Every photo in this folder uses it.")
+        if hasattr(self, "_conv_info"):
+            self._refresh_steps()
 
     def _on_engine_changed(self, _index: int) -> None:
         if self._inv_block:
@@ -666,6 +752,7 @@ class NegativeToolPanel(CollapsiblePanel):
         self._meter_frame.setChecked(metering.meter_frame)
         self._bw_filter.setCurrentIndex(max(0, self._bw_filter.findData(metering.bw_filter)))
         self._conversion.setCurrentIndex(max(0, self._conversion.findData(metering.engine)))
+        self._describe_conversion(False)
         self._last_engine = metering.engine
         if self._film.findData(metering.film) < 0:   # a profile that is no longer there reads as the generic one
             self._film.addItem(f"{metering.film} (missing: generic used)", metering.film)
@@ -699,6 +786,7 @@ class NegativeToolPanel(CollapsiblePanel):
         self._region_label.setText(
             "Reading your region." if metering.rect is not None else ("Reading the whole film, cropped to the film frame." if metering.engine == "noritsu" else "Reading the whole frame, less the margin.")
         )
+        self._refresh_steps()
 
     def _sync_engine_controls(self, engine: str) -> None:
         """The NegPy Conversion has its own film, encoding, grade and density; the stretch's range clip, colour cast and white / black points belong to Original. Each set is put away (not greyed)
@@ -1230,8 +1318,10 @@ class NegativeToolPanel(CollapsiblePanel):
             self._cast.set_value(1.0)
             self._cast.blockSignals(False)
         self._last_engine = engine
+        self._describe_conversion()
         self._sync_engine_controls(engine)
         self._on_metering_slider(0.0)
+        self._refresh_steps()
 
     def _on_metering_slider(self, _value: float) -> None:
         self._metering = self._collect()

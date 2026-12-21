@@ -18,11 +18,77 @@ def photo_folder() -> str:
     return os.environ.get("EFAS_FOCUS_PHOTOS") or os.path.join(os.path.expanduser("~"), "Pictures")
 
 
+def film_folder() -> str | None:
+    """A folder of film scans (Canon RAW files of negatives, as the tether rig shoots them): EFAS_FOCUS_SCANS is the folder itself; EFAS_FOCUS_SCANS_ROOT is a folder of dated folders (a Hotstack),
+    and the newest of those is used. With neither set there are none, and the tests that need film scans skip."""
+    env = os.environ.get("EFAS_FOCUS_SCANS")
+    if env:
+        return env if os.path.isdir(env) else None
+    root = os.environ.get("EFAS_FOCUS_SCANS_ROOT", "")
+    if not root or not os.path.isdir(root):
+        return None
+    dated = [d for d in glob.glob(os.path.join(root, "*")) if os.path.isdir(d) and glob.glob(os.path.join(d, "*.CR2"))]
+    return max(dated, key=os.path.getmtime) if dated else None
+
+
+def film_scans(n: int, seed: int = 11, min_sharpness: float = 1.0) -> list:
+    """`n` pieces of the newest film scans, each a 960 x 640 crop taken 1:1 from the full-size RAW (so the grain is in it, as in the camera's 10x live view zoom), at the spot with the most
+    detail, and given the exposure a live view would have (the bright end of the negative near 215). Cached as PNGs in the temp folder: reading a RAW takes seconds. Empty when there are no scans."""
+    import tempfile
+
+    folder = film_folder()
+    if not folder:
+        return []
+    try:
+        import rawpy
+    except ImportError:
+        return []
+    from photoeditor.features.tether import liveview as lv
+
+    cache = os.path.join(tempfile.gettempdir(), "efas_focus_film_cache")
+    os.makedirs(cache, exist_ok=True)
+    files = sorted(glob.glob(os.path.join(folder, "*.CR2")))
+    random.Random(seed).shuffle(files)
+    out = []
+    for path in files:
+        png = os.path.join(cache, f"{os.path.basename(folder)}_{os.path.basename(path)}_{int(os.path.getmtime(path))}.png")
+        if os.path.isfile(png):
+            rgb = cv2.cvtColor(cv2.imread(png), cv2.COLOR_BGR2RGB)
+        else:
+            try:
+                with rawpy.imread(path) as raw:
+                    full = raw.postprocess(use_camera_wb=True, no_auto_bright=True, output_bps=8)
+            except Exception:
+                continue
+            h, w = full.shape[:2]
+            best = None
+            for cy in np.linspace(0.3, 0.7, 5):
+                for cx in np.linspace(0.3, 0.7, 5):
+                    y0, x0 = int(cy * h - H / 2), int(cx * w - W / 2)
+                    crop = full[y0:y0 + H, x0:x0 + W]
+                    score = lv.sharpness(crop, REGION)
+                    if best is None or score > best[0]:
+                        best = (score, crop)
+            crop = best[1].astype(np.float32)
+            bright = np.percentile(crop.max(axis=2), 99)
+            rgb = np.clip(crop * (215.0 / max(float(bright), 1.0)), 0, 255).astype(np.uint8)
+            cv2.imwrite(png, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        if lv.sharpness(rgb, REGION) >= min_sharpness:
+            out.append((path, rgb))
+        if len(out) >= n:
+            break
+    return out
+
+
 def real_photos(n: int, seed: int = 11, min_sharpness: float = 3.0) -> list:
     """`n` real photographs (from the Pictures folder, or EFAS_FOCUS_PHOTOS), chosen the same way every time, each made live-view sized (960 x 640, area-averaged, as a Canon sends it) and
     with enough detail in the middle square to focus on. Fewer when the folder has fewer."""
     from photoeditor.features.tether import liveview as lv
 
+    if not os.environ.get("EFAS_FOCUS_PHOTOS"):
+        film = film_scans(n, seed)          # the newest film scans first (grain is what the rig has to focus on); other photographs only when there are none
+        if len(film) >= min(n, 5):
+            return film
     files = sorted(f for f in glob.glob(os.path.join(photo_folder(), "**", "*.*"), recursive=True) if f.lower().endswith((".jpg", ".jpeg")))
     random.Random(seed).shuffle(files)
     out = []

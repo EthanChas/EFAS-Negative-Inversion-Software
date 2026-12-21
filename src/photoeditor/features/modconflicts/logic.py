@@ -16,6 +16,9 @@ class Snapshot:
     print_stock: str = ""                      # the NegPy Conversion's print stock id ("" for its own paper)
     lab_response: str = "none"                 # Lab Look > Scanner colour
     lab_response_amount: float = 1.0
+    lab_balance: bool = False                  # Lab Look > Balance by tone (warmth or magenta in the shadows, midtones or highlights)
+    colour_toning: bool = False                # Color Toning: a hue and a strength for the shadows, midtones or highlights
+    alt_process: str = "none"                  # Alternative Processes: "lith", "cyanotype" or "sabattier"
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,29 @@ def scanner_look_twice(s: Snapshot) -> Conflict | None:
     return None
 
 
-RULES = (dust_finders, scanner_look_twice)
+_PROCESS_NAMES = {"lith": "Lith", "cyanotype": "Cyanotype", "sabattier": "Sabattier"}
+
+
+def alt_process_colour(s: Snapshot) -> Conflict | None:
+    """An alternative process (Lith, Cyanotype, Sabattier) prints the picture again from its brightness alone and gives it the colour of its own paper, sensitizer or silver. Color Toning and the Lab
+    Look's colour (the scanner colour and the balance by tone) come before it, so whatever tint they gave the print is replaced. Color Balance RGB and the other modules after it still add to it,
+    and are not counted."""
+    name = _PROCESS_NAMES.get(s.alt_process)
+    if name is None:
+        return None
+    on = []
+    if s.colour_toning:
+        on.append("Color Toning")
+    if s.lab_response not in ("none", "") and s.lab_response_amount > 0:
+        on.append("Lab Look: Scanner colour")
+    if s.lab_balance:
+        on.append("Lab Look: Balance by tone")
+    if not on:
+        return None
+    return Conflict("altprocess-colour", (f"Alternative Processes: {name}", *on), "The process gives the print its own colour, so what these tint it with is replaced. Switch them off, or tint the print with Color Balance RGB, which works after it.")
+
+
+RULES = (dust_finders, scanner_look_twice, alt_process_colour)
 
 
 # ------------------------------------------------------------------------------------------------ asking
@@ -79,6 +104,9 @@ def snapshot_of(state) -> Snapshot:
         auto_dust=bool(getattr(state, "dust_auto", False)), ai_dust=bool(getattr(state, "ai_dust", False)), dust_extra=dict(getattr(state, "dust_extra", None) or {}),
         engine=getattr(metering, "engine", "print"), print_stock=getattr(metering, "print_stock", "") or "",
         lab_response=getattr(state, "lab_response", "none") or "none", lab_response_amount=float(getattr(state, "lab_response_amount", 1.0)),
+        lab_balance=any(abs(float(getattr(state, k, 0.0) or 0.0)) > 1e-9 for k in ("lab_by_shadows", "lab_by_mids", "lab_by_highs", "lab_gm_shadows", "lab_gm_mids", "lab_gm_highs")),
+        colour_toning=any(abs(float(getattr(state, k, 0.0) or 0.0)) > 1e-9 for k in ("tone_amt_shadows", "tone_amt_mids", "tone_amt_highs")),
+        alt_process=str(getattr(state, "ap_process", "none") or "none"),
     )
 
 

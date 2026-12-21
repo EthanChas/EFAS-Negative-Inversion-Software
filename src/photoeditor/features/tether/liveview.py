@@ -20,7 +20,9 @@ PEAK_WIDTH = 960          # peaking is worked out at most this wide, and stretch
 METER_WIDTH = 800         # the conversion's table is made from a picture this wide (as it always was) and applied to the full one, so the colours do not change with the size shown
 PEAK_EVERY = 3            # peaking is worked out for one frame in this many and kept for the others: focus changes slowly, and it is the dearest step
 RELEARN_S = 0.6           # how long a conversion table is reused before it is made again from a newer picture
-NOISE_FLOOR = 6.0         # edge strength (grey levels per pixel) below this counts for nothing
+NOISE_FLOOR = 6.0         # edge strength (grey levels per pixel) below this counts for nothing (focus peaking's edges)
+GRAIN_SMOOTH = 0.6        # the sharpness meter first smooths the picture by this many pixels, so sensor noise (one pixel wide) adds less than grain (a few pixels wide)
+GRAIN_FLOOR = 4.0         # ... and counts only second differences (the Laplacian) at least this strong, in grey levels
 CLIP_LEVEL = 250          # a camera value this high is blown out
 HOLDER_LEVEL = 12         # a pixel whose brightest colour is below this is the holder or black surround: it sends almost no light, so it says nothing about the film
 METERING = (("wide", "Whole picture (holder ignored)"), ("middle", "Middle of the picture"), ("hold", "Hold the current conversion"))
@@ -93,12 +95,18 @@ def region_box(shape, cx: float, cy: float, size: float) -> tuple:
 
 def sharpness(rgb: np.ndarray, region: tuple | None = None) -> float:
     """How sharp the picture (or the region of it) is, as a number that only means something compared with itself in one session: it depends on the subject, the light and how
-    big the region is. Higher is sharper."""
+    big the region is. Higher is sharper.
+    It is the mean square of the Laplacian (the second difference: it answers to the finest detail, so it falls steeply when focus is a pixel off) of the picture smoothed by 0.6 pixel,
+    counting only Laplacians of at least 4 grey levels. Tuned on the newest film scans at 1:1 (the camera's 10x zoom, where grain is what there is to focus on): a blur of 1 pixel takes
+    about three quarters off the reading (the earlier Scharr-edge meter lost about a quarter, too flat to hunt to the top of grain), the readings stay in order of blur and repeat to about 1%
+    even with a lot of sensor noise (the plain Laplacian lost its order there: noise alone made a floor)."""
     if region is not None:
         x0, y0, x1, y1 = region_box(rgb.shape, *region)
         rgb = rgb[y0:y1, x0:x1]
-    strength = edge_strength(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY))
-    gated = np.where(strength >= NOISE_FLOOR, strength, 0.0).astype(np.float64)
+    grey = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    grey = cv2.GaussianBlur(grey, (0, 0), GRAIN_SMOOTH)
+    second = np.abs(cv2.Laplacian(grey, cv2.CV_32F))
+    gated = np.where(second >= GRAIN_FLOOR, second, 0.0).astype(np.float64)
     return float((gated ** 2).mean() / 10.0)
 
 

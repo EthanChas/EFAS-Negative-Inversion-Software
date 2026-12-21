@@ -1,0 +1,7 @@
+# Middle click zoom, and Esc to stop a tool
+
+**Middle click zooms**, as in darktable. Click the middle mouse button (the wheel) on the picture: it zooms to 100% with the spot you clicked in the middle of the window; click again and it is back to fit. It is the same toggle as the **Z** key, but it zooms in on the spot you point at. Dragging with the middle button moves the picture instead (a press that moves more than 4 pixels is a drag, so a hand's tremor still counts as a click). It works while a brush or tool is in hand too.
+
+**Esc stops the current brush or tool.** The first Esc throws away what is half drawn (a brush stroke or polyline being laid, a mask shape being made) and keeps the tool; the next puts the tool down. What it puts down: a Retouch brush (heal, clone, smart, scratch, curve, line), the mask tool, Crop, Straighten, Four-Corner Straighten, the White / Black dropper, the film-base picker, the metering region, the tone curve's eyedropper and pickers, the error-marking tool and the scientific probe. With no tool in hand Esc does nothing here, and still does what it did before (closing the loupe or the split and proof views). It does nothing while you are typing in a text or number box.
+
+Code: `ImageView.toggle_fit_100(anchor)`, `_ImageLabel.middle_clicked` and `ImageView.cancel_pending` in `desktop/view/image_view.py`; `AppWindow.stop_current_tool` (called from the key filter) in `desktop/view/app_window.py`. Both are in the keyboard cheat sheet. Tests: `tests/test_middle_zoom_and_esc.py`.

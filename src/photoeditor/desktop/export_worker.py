@@ -13,6 +13,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from ..features.aidust import logic as aidust
 from ..features.contrasteq import logic as ce_logic
+from ..features.altprocess import logic as ap_logic
 from ..features.export.logic import ExportOptions, deep_requested, read_exif_bytes, resolve_output_path, save_image, target_size, unique_path
 from ..features.flatfield.logic import apply_flatfield, gain_token
 from ..features.maps import store as map_store
@@ -237,6 +238,7 @@ def default_edit_state(negative_inverted: bool) -> dict:
         "cbr_contrast": 0.0,
         "cbr_formula": 1.0,
         **ce_logic.DEFAULTS,
+        **ap_logic.DEFAULTS,
         "vignette": 0.0,
         "vignette_size": 0.5,
         "border": 0.0,

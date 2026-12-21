@@ -59,6 +59,7 @@ from ..features.edgecolor import logic as ec_logic
 from ..features.grainsharp import logic as gs_logic
 from ..features.colorbalancergb import logic as cbr_logic
 from ..features.contrasteq import logic as ce_logic
+from ..features.altprocess import logic as ap_logic
 from ..features.diffuse import logic as dif_logic
 from ..features.gpu import colorbalance as gpu_colorbalance
 from ..features.gpu import contrasteq as gpu_contrasteq
@@ -289,6 +290,19 @@ class EditParams:
     cbr_grey_fulcrum: float = 0.1845
     cbr_contrast: float = 0.0
     cbr_formula: float = 1.0
+    ap_process: str = "none"
+    ap_paper: str = "default"
+    ap_lith_exposure: float = 2.0
+    ap_lith_snatch: float = 0.55
+    ap_lith_abruptness: float = 0.6
+    ap_cyano_sensitizer: str = "classic"
+    ap_cyano_exposure: float = 0.0
+    ap_cyano_scale: float = 1.4
+    ap_cyano_bleach: float = 0.0
+    ap_cyano_tannin: float = 0.0
+    ap_sab_strength: float = 1.3
+    ap_sab_reexposure: float = 0.45
+    ap_sab_agitation: float = 0.7
     ce_mix: float = 1.0
     ce_x_L_0: float = 0.0
     ce_x_L_1: float = 0.2
@@ -573,6 +587,19 @@ class EditParams:
             cbr_grey_fulcrum=float(getattr(s, "cbr_grey_fulcrum", 0.1845)),
             cbr_contrast=float(getattr(s, "cbr_contrast", 0.0)),
             cbr_formula=float(getattr(s, "cbr_formula", 1.0)),
+            ap_process=str(getattr(s, "ap_process", "none")),
+            ap_paper=str(getattr(s, "ap_paper", "default")),
+            ap_lith_exposure=float(getattr(s, "ap_lith_exposure", 2.0)),
+            ap_lith_snatch=float(getattr(s, "ap_lith_snatch", 0.55)),
+            ap_lith_abruptness=float(getattr(s, "ap_lith_abruptness", 0.6)),
+            ap_cyano_sensitizer=str(getattr(s, "ap_cyano_sensitizer", "classic")),
+            ap_cyano_exposure=float(getattr(s, "ap_cyano_exposure", 0.0)),
+            ap_cyano_scale=float(getattr(s, "ap_cyano_scale", 1.4)),
+            ap_cyano_bleach=float(getattr(s, "ap_cyano_bleach", 0.0)),
+            ap_cyano_tannin=float(getattr(s, "ap_cyano_tannin", 0.0)),
+            ap_sab_strength=float(getattr(s, "ap_sab_strength", 1.3)),
+            ap_sab_reexposure=float(getattr(s, "ap_sab_reexposure", 0.45)),
+            ap_sab_agitation=float(getattr(s, "ap_sab_agitation", 0.7)),
             ce_mix=float(getattr(s, "ce_mix", 1.0)),
             ce_x_L_0=float(getattr(s, "ce_x_L_0", 0.0)),
             ce_x_L_1=float(getattr(s, "ce_x_L_1", 0.2)),
@@ -1331,6 +1358,7 @@ class Renderer:
             cbr_active = not cbr_logic.is_neutral({k: getattr(params, k) for k in cbr_logic.KEYS})
             dif_active = not dif_logic.is_neutral({k: getattr(params, k) for k in dif_logic.KEYS})
             ce_active = not ce_logic.is_neutral({k: getattr(params, k) for k in ce_logic.KEYS})
+            ap_active = not ap_logic.is_neutral({k: getattr(params, k) for k in ap_logic.KEYS})
             rt_settings = rt_logic.from_json(params.retouch_json)
             rt_copies = [(i, rt_logic.from_json(values.get("settings", ""))) for i, values in inst_logic.thawed(params.instances).get("retouch", ())]
             rt_active = (rt_settings.active() or any(c.active() for _i, c in rt_copies) or params.retouch_view == "scale") and (live is None or "retouch" in live)
@@ -1378,7 +1406,7 @@ class Renderer:
             noritsu_sat = noritsu_settings(params.metering).effective().saturation if (params.negative_inverted and params.metering.engine == "noritsu") else 1.0   # (the Noritsu look's saturation mixes the channels: it cannot be part of the conversion's table)
             mixing = bool(params.shadows or params.highlights or params.saturation or denoise or local or camera_matrix or color_active or abs(noritsu_sat - 1.0) > 1e-4)
             wide = pixels16 is not None
-            keeps_16 = not (blender.any() or rt_active or ec_active or hal_active or carrier_active or gs_active or teq_active or cbr_active or dif_active or ce_active or params.sharpen_amount or params.vignette or watermark_active(params.wm_film) or params.border > 0
+            keeps_16 = not (blender.any() or rt_active or ec_active or hal_active or carrier_active or gs_active or teq_active or cbr_active or dif_active or ce_active or ap_active or params.sharpen_amount or params.vignette or watermark_active(params.wm_film) or params.border > 0
                             or params.marks.wanted(params.wm_info, params.wm_camera, params.wm_lens, watermark_active(params.wm_film)))   # nothing after the colour stages needs 8 bits
             deep_ok = deep and wide and keeps_16
             hold_16 = wide and self.wide_mixing and (gpu_pipeline.wide_ok() or not gpu_pipeline.usable(frame.shape))   # the picture stays 16-bit through the mixing stages
@@ -1487,6 +1515,7 @@ class Renderer:
                     if not logic.is_neutral(values_i):
                         pixels = blender.blend(inst_logic.instance_key(key, copy_id), pixels, logic.APPLY(pixels, values_i, **extra))
 
+            after_colour("altprocess", ap_logic, ap_logic.LIVE, True)      # Lith, Cyanotype or Sabattier: the finished print printed again by an old process (NegPy's Alternative Processes); it reads only the brightness and replaces the colour, so it comes after all of it
             if params.teq_show_mask:     # the Tone Equalizer's "display exposure mask": the mask the correction is read from, as a grey picture
                 pixels = teq_logic.mask_picture(pixels, {k: getattr(params, k) for k in teq_logic.KEYS})
             else:

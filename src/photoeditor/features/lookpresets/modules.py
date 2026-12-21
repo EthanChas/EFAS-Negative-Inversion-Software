@@ -15,6 +15,7 @@ from ..edgecolor import logic as edge_color
 from ..grainsharp import logic as grainsharp
 from ..colorbalancergb import logic as color_balance
 from ..contrasteq import logic as contrast_eq
+from ..altprocess import logic as alt_process
 from ..diffuse import logic as diffuse
 from ..toneequalizer import logic as tone_eq
 from ..halation import logic as halation
@@ -111,6 +112,19 @@ def _color_balance_fields() -> tuple[FieldSpec, ...]:
     return tuple(out)
 
 
+def _alt_process_fields() -> tuple[FieldSpec, ...]:
+    ap = alt_process
+    out = [FieldSpec("ap_process", "Process", "choice", "none", choices=tuple((k, ap.PROCESS_LABELS[k]) for k in ap.PROCESSES)),
+           FieldSpec("ap_paper", "Paper", "choice", "default", choices=tuple((k, v["label"]) for k, v in ap.PAPERS.items())),
+           FieldSpec("ap_cyano_sensitizer", "Cyanotype sensitizer", "choice", "classic", choices=tuple((k, ap.SENSITIZER_LABELS[k]) for k in ap.SENSITIZERS))]
+    labels = {"ap_lith_exposure": "Lith exposure", "ap_lith_snatch": "Lith snatch point", "ap_lith_abruptness": "Lith abruptness", "ap_cyano_exposure": "Cyanotype exposure",
+              "ap_cyano_scale": "Cyanotype exposure scale", "ap_cyano_bleach": "Cyanotype bleach", "ap_cyano_tannin": "Cyanotype tannin", "ap_sab_strength": "Sabattier strength",
+              "ap_sab_reexposure": "Sabattier re-exposure", "ap_sab_agitation": "Sabattier agitation"}
+    for k, label in labels.items():
+        out.append(FieldSpec(k, label, "float", ap.DEFAULTS[k], *ap.RANGES[k], ap.STEPS.get(k, 0.01)))
+    return tuple(out)
+
+
 def _contrast_eq_fields() -> tuple[FieldSpec, ...]:
     out = [FieldSpec("ce_mix", "Mix", "float", 1.0, *contrast_eq.RANGES["ce_mix"], 0.01)]
     for ch in contrast_eq.CHANNELS:
@@ -173,6 +187,7 @@ MODULES: tuple[ModuleSpec, ...] = (
     ModuleSpec("toneequalizer", "Tone equalizer", _tone_eq_fields()),
     ModuleSpec("colorbalancergb", "Color balance RGB", _color_balance_fields()),
     ModuleSpec("contrasteq", "Contrast equalizer", _contrast_eq_fields()),
+    ModuleSpec("altprocess", "Alternative processes", _alt_process_fields()),
     ModuleSpec("edgebleed", "Edge bleed", (
         FieldSpec("edge_holder", "Fill holder and sprockets", "float", 0.0, 0.0, 1.0),
         FieldSpec("edge_bleed", "Bleed repair strength", "float", 0.0, 0.0, 1.0),
@@ -239,6 +254,7 @@ PANEL_MODULES: dict[str, tuple[str, tuple[str, ...]]] = {
     "toneequalizer": ("Tone Equalizer", ("toneequalizer",)),
     "colorbalancergb": ("Color Balance RGB", ("colorbalancergb",)),
     "contrasteq": ("Contrast Equalizer", ("contrasteq",)),
+    "altprocess": ("Alternative Processes", ("altprocess",)),
     "tonecurve": ("Tone Curve", ("tonecurve",)),
     "shadows_highlights": ("Shadows & Highlights", ("shadows_highlights",)),
     "color": ("Color", ("whitebalance", "color")),

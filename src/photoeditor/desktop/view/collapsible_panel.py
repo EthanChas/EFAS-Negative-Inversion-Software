@@ -4,10 +4,12 @@ from PyQt6.QtWidgets import (
     QAbstractSpinBox, QApplication, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
+from ...features.modulehelp import logic as module_help
 from ...theme.tokens import THEME
 from . import module_origin
 from .bevel_widgets import BevelPanel, CaptionButton
 from . import panel_icons
+from .module_help_dialog import ModuleHelpDialog
 from .module_style import AUTOMATIC, NAMED, PLAIN, STYLE
 from .slide import Slide
 
@@ -132,6 +134,11 @@ class _CollapsibleHeader(QWidget):
             button.hide()
             row.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.context_actions = None        # a function giving [(label, callback)...] for the top of the right-click menu (the Favorites tab's entries)
+
+        self.mask_button = CaptionButton("png:mask-show")      # darktable's mask toggle in the module header: shown while the module has a mask (blend) on; an icon from the symbols folder
+        self.mask_button.setCheckable(True)
+        self.mask_button.hide()
+        row.addWidget(self.mask_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.instances_button = CaptionButton("instances")
         self.instances_button.setToolTip("Multiple instances: make another copy of this module, with its own settings and mask")
@@ -305,6 +312,7 @@ class CollapsiblePanel(BevelPanel):
         super().__init__(sunken=False, bg=THEME.bg_app, parent=parent)
         self._title = title
         self._help_text = help_text
+        self._help_doc = module_help.for_title(title)       # a module with sections (features/modulehelp) shows them; the others show their block of text
         self._collapsible = collapsible
         self._expanded = start_expanded
         self._module_update_button: QPushButton | None = None
@@ -424,6 +432,32 @@ class CollapsiblePanel(BevelPanel):
 
     def set_context_actions(self, provider) -> None:
         self._header.context_actions = provider
+
+    def enable_mask_button(self) -> CaptionButton:
+        """The module has a Mask box: its header gets darktable's mask toggle (hidden until `set_mask_available` says the module has a mask on). A checkable button; the owner says what it does."""
+        return self._header.mask_button
+
+    def set_mask_available(self, available: bool, tooltip: str = "") -> None:
+        """Show the mask toggle while the module's mask is on (and say, in its tip, which kind), hide it (and let it go) when it is not."""
+        button = self._header.mask_button
+        if tooltip:
+            button.setToolTip(tooltip)
+        if not available and button.isChecked():
+            self.set_mask_shown(False)
+        button.setVisible(bool(available))
+
+    def set_mask_shown(self, shown: bool) -> None:
+        """Show the toggle as pressed (the mask is on the picture) or not, without announcing it."""
+        button = self._header.mask_button
+        if button.isChecked() != bool(shown):
+            button.blockSignals(True)
+            button.setChecked(bool(shown))
+            button.blockSignals(False)
+            button.update()
+
+    @property
+    def mask_button(self) -> CaptionButton:
+        return self._header.mask_button
 
     def enable_instance_button(self, tooltip: str | None = None) -> CaptionButton:
         """Show the multiple-instances button (two overlapping squares) in the header."""
@@ -561,5 +595,7 @@ class CollapsiblePanel(BevelPanel):
         return True
 
     def _show_help(self) -> None:
-        if self._help_text:
+        if self._help_doc is not None:
+            ModuleHelpDialog(self._help_doc, self).exec()
+        elif self._help_text:
             QMessageBox.information(self, self._title, self._help_text)

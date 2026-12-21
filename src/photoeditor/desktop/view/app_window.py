@@ -48,6 +48,7 @@ from ...features.grainsharp import logic as gs_logic
 from .grain_report_dialog import GrainReportDialog
 from .blend_box import BlendBox
 from .grainsharp_panel import GrainSharpeningPanel
+from .altprocess_panel import AltProcessPanel
 from ..mask_blend import BLENDABLE
 from .halation_panel import HalationPanel
 from .carrier_panel import CarrierPanel
@@ -62,6 +63,7 @@ from .slideshow_view import SlideshowView
 from .map_view import MapHost, MapView
 from .conflict_badge import ConflictBadge
 from ...features.modconflicts import logic as conflict_logic
+from ...features.geometry import aicrop as ai_crop_module
 from .lab_look_panel import LabLookToolPanel
 from .print_response_panel import PrintResponseToolPanel
 from ...features.metadata.source_exif import read_exif_from_file
@@ -150,6 +152,7 @@ from .retouch_panel import RetouchPanel
 from .negative_tool_panel import NegativeToolPanel
 from .scientific_panel import AdvancedPanels
 from .merge_dialog import MergeDialog
+from .stitch_dialog import StitchDialog
 from .trichrome_dialog import TrichromeDialog
 from .removal_dialogs import RemovedPhotosDialog, confirm_delete_from_disk
 from . import module_style
@@ -371,6 +374,8 @@ class _HotkeyFilter(QObject):
         if event.key() == Qt.Key.Key_Escape and not window.lighttable_active() and (window.split_active() or window.proof_active()):
             window.set_split(False)
             window.close_proof()
+            return True
+        if event.key() == Qt.Key.Key_Escape and window.view_name() == "editor" and window.stop_current_tool():
             return True
         action = window.keys().action_for(event)
         if action is None:
@@ -617,7 +622,7 @@ class AppWindow(QMainWindow):
         for key, panel in (
             ("exposure", self._exposure_tool), ("contrast", self._contrast_tool), ("printresponse", self._print_response_tool), ("lablook", self._lab_look_tool), ("colormixer", self._color_mixer_tool), ("colortoning", self._color_toning_tool), ("edgebleed", self._edge_tool), ("edgecolor", self._edge_color_tool), ("halation", self._halation_tool), ("carrier", self._carrier_tool), ("tonecurve", self._curve_tool),
             ("shadows_highlights", self._shadows_highlights_tool), ("color", self._color_tool), ("sharpening", self._sharpening_tool), ("grainsharp", self._grainsharp_tool),
-            ("diffuse", self._diffuse_tool), ("contrasteq", self._contrast_eq_tool), ("toneequalizer", self._tone_eq_tool), ("colorbalancergb", self._color_balance_tool),
+            ("altprocess", self._altprocess_tool), ("diffuse", self._diffuse_tool), ("contrasteq", self._contrast_eq_tool), ("toneequalizer", self._tone_eq_tool), ("colorbalancergb", self._color_balance_tool),
             ("localcontrast", self._local_contrast_tool), ("denoise", self._denoise_tool), ("negative", self._negative_tool),
             ("watermark", self._watermark_tool), ("canisterwm", self._canister_tool), ("finishing", self._finishing_tool),
         ):
@@ -628,7 +633,8 @@ class AppWindow(QMainWindow):
         for panel in (self._crop_tool, self._dust_tool, self._retouch_tool, self._ai_dust_tool, self._dust_guard_tool, self._film_dust_tool, self._ir_dust_tool, self._error_marks_panel, self._flatfield_tool):
             add_steppers_in(panel)
         folded = fold.folded_state()   # the titled groups inside a module fold, as in NegPy's modules
-        for scope, panel, start_closed in (("negative", self._negative_tool, ("COLOR TRIM",)), ("lablook", self._lab_look_tool, ()), ("crop", self._crop_tool, ()), ("edgebleed", self._edge_tool, ()),
+        self._negative_tool.restore_folds(folded, fold.remember)      # (the Negative module's groups are its numbered steps: they fold themselves, the same way)
+        for scope, panel, start_closed in (("lablook", self._lab_look_tool, ()), ("crop", self._crop_tool, ()), ("edgebleed", self._edge_tool, ()),
                                            ("canisterwm", self._canister_tool, ()), ("watermark", self._watermark_tool, ())):
             for section in fold.fold_sections(panel.body(), scope, folded, start_closed):
                 section.folded.connect(fold.remember)
@@ -696,12 +702,6 @@ class AppWindow(QMainWindow):
             left_column=self._left_tools_col, splitter=self._splitter, side_panes=(self._left_scroll, self._sidebar_pane), rail=self._tool_rail, rail_row=self._tool_row,
             frame_layout=self._window_frame.layout(), filmstrip=self._filmstrip)
         self._theme_layout.apply(first=True)
-
-    def show_welcome(self, force: bool = False) -> None:
-        """The first-run window (which program are you coming from?), and the look it asks for put in force; `force` asks again (the Settings menu)."""
-        from .welcome_dialog import run_welcome
-
-        run_welcome(self, force=force)
 
     def apply_theme(self) -> None:
         """A theme was put in force: the window is arranged as it says (which panels, in what order, on which side; the tool rail; the filmstrip)."""
@@ -854,6 +854,11 @@ class AppWindow(QMainWindow):
         self._merge_action.triggered.connect(self._on_merge_scans)
         file_menu.addAction(self._merge_action)
 
+        self._stitch_action = QAction("Stitch Scans...", self)
+        self._stitch_action.setToolTip("Join overlapping scans or photos of one big negative (a frame scanned in sections) into one picture")
+        self._stitch_action.triggered.connect(self._on_stitch_scans)
+        file_menu.addAction(self._stitch_action)
+
         self._trichrome_action = QAction("Combine Photos into Colour (Trichrome)...", self)
         self._trichrome_action.setToolTip("Combine three black-and-white frames shot through a red, a green and a blue filter into one colour picture")
         self._trichrome_action.triggered.connect(lambda: self._on_trichrome())
@@ -916,6 +921,11 @@ class AppWindow(QMainWindow):
         self._gradient_crop_action.setToolTip("Find the picture by the gradient where the border turns into it, level it and crop to it")
         self._gradient_crop_action.triggered.connect(self._on_gradient_crop)
         edit_menu.addAction(self._gradient_crop_action)
+        self._ai_crop_action = QAction("AI Crop && Rotate", self)
+        self._ai_crop_action.setToolTip("Find the negative with the trained AI model (the frame plus a thin edge of the border), level it and crop to it")
+        self._ai_crop_action.triggered.connect(self._on_ai_crop)
+        self._ai_crop_action.setVisible(ai_crop_module.available())
+        edit_menu.addAction(self._ai_crop_action)
         self._test_strip_action = QAction("Test Strip...", self)
         self._test_strip_action.setToolTip("Print this photo at 25 exposure and contrast steps side by side and pick the one that looks right")
         self._test_strip_action.triggered.connect(lambda: self.toggle_proof("strip"))
@@ -962,10 +972,6 @@ class AppWindow(QMainWindow):
         preferences_action.setToolTip("Auto-advance, RAW decoding, keybinds, backups and export, caches")
         preferences_action.triggered.connect(self.show_settings)
         settings_menu.addAction(preferences_action)
-        welcome_action = QAction("Choose a Look from Another Program...", self)
-        welcome_action.setToolTip("Make EFAS look and be arranged like Lightroom or NegPy (the window that appears the first time EFAS starts)")
-        welcome_action.triggered.connect(lambda: self.show_welcome(force=True))
-        settings_menu.addAction(welcome_action)
 
         extra_menu = menubar.addMenu("Extra")
         self._debug_action = QAction("Debug", self)
@@ -1662,6 +1668,7 @@ class AppWindow(QMainWindow):
         self._crop_tool.enable_reset_button("Put Crop & Rotate back to its defaults: no crop, turn, flip, straightening, distortion, keystone or lens correction").clicked.connect(self._on_reset_geometry)
         self._crop_tool.auto_crop_requested.connect(self._on_auto_crop)
         self._crop_tool.gradient_crop_requested.connect(self._on_gradient_crop)
+        self._crop_tool.ai_crop_requested.connect(self._on_ai_crop)
         self._crop_tool.auto_adjust_changed.connect(self.controller.adjust_auto_crop)
         self.controller.auto_adjust_available.connect(self._crop_tool.set_auto_adjust_enabled)
         self._crop_tool.guide_changed.connect(self._image_view.set_crop_guide)
@@ -1695,6 +1702,10 @@ class AppWindow(QMainWindow):
         self._denoise_tool = ChromaDenoiseToolPanel()
         self._denoise_tool.changed.connect(self.controller.set_chroma_denoise)
         self._denoise_tool.preview_requested.connect(self.controller.preview_chroma_denoise)
+
+        self._altprocess_tool = AltProcessPanel()                  # NegPy's Alternative Processes: Lith, Cyanotype, Sabattier
+        self._altprocess_tool.changed.connect(self.controller.set_altprocess)
+        self._altprocess_tool.preview_requested.connect(self.controller.preview_altprocess)
 
         self._grainsharp_tool = GrainSharpeningPanel()
         self._grainsharp_tool.changed.connect(self.controller.set_grain_sharpening)
@@ -1819,7 +1830,7 @@ class AppWindow(QMainWindow):
             return SlideOutPanel(scroll), col
 
         # Color: white balance and saturation, the colour mixer, then the lab's look (the last word on colour)
-        self._color_panel, color_col = new_tab([self._color_tool, self._color_balance_tool, self._color_mixer_tool, self._color_toning_tool, self._lab_look_tool, self._edge_color_tool, self._halation_tool])
+        self._color_panel, color_col = new_tab([self._color_tool, self._color_balance_tool, self._color_mixer_tool, self._color_toning_tool, self._lab_look_tool, self._altprocess_tool, self._edge_color_tool, self._halation_tool])
         tool_row.addWidget(self._color_panel, 0)
         # Detail, in the order the picture is made: chroma noise, local contrast, sharpening last
         self._detail_panel, detail_col = new_tab([self._denoise_tool, self._local_contrast_tool, self._sharpening_tool, self._grainsharp_tool, self._contrast_eq_tool, self._diffuse_tool])
@@ -2062,6 +2073,12 @@ class AppWindow(QMainWindow):
 
     def _on_merge_scans(self) -> None:
         dlg = MergeDialog(self)
+        dlg.open_requested.connect(self.controller.open_file)
+        dlg.exec()
+
+    def _on_stitch_scans(self) -> None:
+        """File > Stitch Scans: join overlapping tiles of one big negative into one 16-bit picture, which can then be opened and converted like any scan."""
+        dlg = StitchDialog(self)
         dlg.open_requested.connect(self.controller.open_file)
         dlg.exec()
 
@@ -3283,7 +3300,18 @@ class AppWindow(QMainWindow):
         box.draw_requested.connect(lambda kind, k=key: self.begin_mask_drawing(k, kind))
         box.edit_toggled.connect(lambda on, k=key: self.set_mask_editing(k, on))
         box.show_toggled.connect(lambda on, k=key: self.set_mask_display(k, on))
+        header_toggle = panel.enable_mask_button()           # darktable's mask toggle in the module header: the same view as the eye in this box
+        header_toggle.toggled.connect(lambda on, k=key: self.set_mask_display(k, on))
+        box.shown_changed.connect(panel.set_mask_shown)
+        box.availability.connect(lambda available, tip, k=key, p=panel: self._mask_availability(k, p, available, tip))
         panel.toggled.connect(lambda expanded, k=key: None if expanded else self._mask_editor.module_closed(k))     # a folded module lets go of its mask, as darktable's does
+
+    def _mask_availability(self, key: str, panel, available: bool, tip: str) -> None:
+        """The module's mask went on or off: its header toggle appears or goes, and a mask that was being shown while it went off is taken off the picture."""
+        panel.set_mask_available(available, tip)
+        editor = getattr(self, "_mask_editor", None)
+        if editor is not None and not available and editor._show_key == key:
+            editor.show_module(key, False)
 
     def _refresh_blend_boxes(self, *_args) -> None:
         """Every module's Mask box shows what the open photo has: its blend, and the shapes and groups there are to choose from."""
@@ -3304,6 +3332,57 @@ class AppWindow(QMainWindow):
     def set_mask_display(self, key: str, on: bool) -> None:
         """The eye in a module's Mask box: show that module's mask on the picture."""
         self._mask_editor.show_module(key, on)
+
+    def stop_current_tool(self) -> bool:
+        """Esc: what is half drawn is thrown away first (a brush stroke or a mask shape being made; the tool stays), and on the next Esc the tool is put down: a Retouch brush, the mask tool,
+        the crop, straighten or four-corner tool, a dropper, the film-base picker, the metering region, an eyedropper or the error-marking tool. True when Esc did something; with
+        no tool in hand it does nothing (and the key goes on to whatever else uses it)."""
+        iv = self._image_view
+        if iv.cancel_pending():
+            return True
+        stopped = False
+        if iv.mask_active():
+            self._mask_editor.stop()
+            stopped = True
+        if self._dust_tool.active_tool() is not None:
+            self._dust_tool.deactivate_tools()
+            self._on_dust_tool_changed(None)
+            stopped = True
+        if self._crop_tool.straighten_active():
+            self._crop_tool.set_straighten_active(False)
+            iv.set_tool(None)
+            stopped = True
+        if self._crop_tool.corners_active():
+            self._leave_corners()
+            iv.set_tool(None)
+            stopped = True
+        if self._crop_tool.is_crop_active():
+            self._crop_tool.set_crop_mode(False)
+            stopped = True
+        if getattr(self, "_point_dropper", None) is not None:
+            self._end_point_dropper()
+            stopped = True
+        if self._base_pick_image is not None:
+            self._end_base_pick()
+            stopped = True
+        if self._region_drawing:
+            self._end_region_draw()
+            stopped = True
+        if self._curve_tool.eyedropper_active():
+            self._curve_tool.deactivate_eyedropper()
+            iv.set_pick_mode(False)
+            stopped = True
+        if self._error_tool_kind:
+            self._put_down_error_tool()
+            stopped = True
+        if self._probe_image is not None:
+            self._end_probe()
+            stopped = True
+        if iv.tool_mode() is not None or iv.pick_active():
+            iv.set_tool(None)
+            iv.set_pick_mode(False)
+            stopped = True
+        return stopped
 
     def _end_picture_tools(self) -> None:
         """The mask tool is taking the picture: put the other tools that click on it down."""
@@ -3902,7 +3981,7 @@ class AppWindow(QMainWindow):
         self._grainsharp_tool.reset()
         self._grainsharp_tool.set_values(self.controller._gs_values())
         self._grainsharp_tool.set_note("Judge it at 100% zoom: on the small preview the grain is under a pixel.")
-        for tool, values in ((self._diffuse_tool, self.controller._dif_values()), (self._tone_eq_tool, self.controller._teq_values()), (self._color_balance_tool, self.controller._cbr_values()), (self._contrast_eq_tool, self.controller._ce_values())):
+        for tool, values in ((self._diffuse_tool, self.controller._dif_values()), (self._tone_eq_tool, self.controller._teq_values()), (self._color_balance_tool, self.controller._cbr_values()), (self._contrast_eq_tool, self.controller._ce_values()), (self._altprocess_tool, self.controller._ap_values())):
             tool.reset()
             tool.set_values(values)
         self._tone_eq_tool.put_mask_display(False)
@@ -4327,6 +4406,7 @@ class AppWindow(QMainWindow):
         self._undo_action.setEnabled(c.can_undo())
         self._reset_action.setEnabled(opened)
         self._auto_crop_action.setEnabled(opened)
+        self._ai_crop_action.setEnabled(opened)
         self._redo_action.setEnabled(c.can_redo())
         bench = self.lighttable_active()      # (in the Workbench the keys copy from, and paste onto, the selected photos)
         self._copy_settings_action.setEnabled(opened or bench)
@@ -4351,6 +4431,9 @@ class AppWindow(QMainWindow):
 
     def _on_gradient_crop(self) -> None:
         self._on_auto_crop("gradient")
+
+    def _on_ai_crop(self) -> None:
+        self._on_auto_crop("ai")
 
     def _on_reset_edits(self) -> None:
         if self.controller.state.image_path is None:
@@ -4694,6 +4777,7 @@ class AppWindow(QMainWindow):
         self._carrier_tool.set_values(self.controller._carrier_values())
         self._grainsharp_tool.set_values(self.controller._gs_values())
         self._diffuse_tool.set_values(self.controller._dif_values())
+        self._altprocess_tool.set_values(self.controller._ap_values())
         self._tone_eq_tool.set_values(self.controller._teq_values())
         self._color_balance_tool.set_values(self.controller._cbr_values())
         self._contrast_eq_tool.set_values(self.controller._ce_values())

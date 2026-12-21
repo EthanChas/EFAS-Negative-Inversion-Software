@@ -28,6 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "check_updates": True,
     "advanced_mode": False,
     "scan_quality": True,
+    "ai_crop_keep_sprockets": False,  # AI Crop & Rotate: off = crop to the frame only (pull in past sprocket holes), on = keep what the network drew (frame plus a thin edge of the border)
     "startup_screen": True,
     "startup_sound": True,
     "hover_modules": False,
@@ -61,7 +62,6 @@ DEFAULTS: dict[str, Any] = {
     "slideshow_video_fps": 30,
     "ffmpeg_path": "",
     "hotstack_folders": [],
-    "welcome_done": False,    # the first-run window (which program do you come from?) has been shown (desktop/view/welcome_dialog.py)
     "quick_modules": [],       # the keys of the modules on the Favorites tab, in the person's order (features/quicktab/logic.py)
     "map_source": "OpenStreetMap I",   # the Maps view (features/maps): the map pictures it draws, by name (features/maps/sources.py)
     "map_show_osd": True,      # the zoom, arrows, scale, coordinates and credit drawn on the map
@@ -129,7 +129,7 @@ def _clean(data: Any) -> dict[str, Any]:
         out["histogram_style"] = data["histogram_style"]
     if data.get("raw_demosaic") in DEMOSAIC_CHOICES:
         out["raw_demosaic"] = data["raw_demosaic"]
-    for key in ("raw_auto_bright", "raw_linear", "auto_advance", "backup_auto", "check_updates", "advanced_mode", "scan_quality", "startup_screen", "startup_sound", "hover_modules", "hq_prewarm", "scan_tab", "tabs_expand_on_hover", "module_colours", "workbench_library", "hq_always", "collapse_on_tab_change", "film_reference_online", "crop_roll_same_size", "hover_preview", "error_marks_visible", "histogram_log", "histogram_mini", "histogram_split", "histogram_curve", "histogram_open"):
+    for key in ("raw_auto_bright", "raw_linear", "auto_advance", "backup_auto", "check_updates", "advanced_mode", "scan_quality", "ai_crop_keep_sprockets", "startup_screen", "startup_sound", "hover_modules", "hq_prewarm", "scan_tab", "tabs_expand_on_hover", "module_colours", "workbench_library", "hq_always", "collapse_on_tab_change", "film_reference_online", "crop_roll_same_size", "hover_preview", "error_marks_visible", "histogram_log", "histogram_mini", "histogram_split", "histogram_curve", "histogram_open"):
         if isinstance(data.get(key), bool):
             out[key] = data[key]
     for key in ("slideshow_shuffle", "slideshow_loop", "slideshow_captions", "slideshow_edits", "slideshow_progress", "live_open_editor", "live_clear_folder", "gpu_enabled"):
@@ -154,8 +154,6 @@ def _clean(data: Any) -> dict[str, Any]:
     for key in ("tether_sdk_dir", "tether_folder", "live_date_folder"):   # the folder of Canon's own SDK, where tethered pictures are saved, where Finish Session puts its day folders
         if isinstance(data.get(key), str):
             out[key] = data[key].strip()[:500]
-    if isinstance(data.get("welcome_done"), bool):
-        out["welcome_done"] = data["welcome_done"]
     if isinstance(data.get("quick_modules"), list):
         from ..quicktab import logic as quick_logic
 

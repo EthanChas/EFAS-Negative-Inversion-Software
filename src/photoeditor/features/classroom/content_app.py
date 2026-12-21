@@ -173,6 +173,8 @@ Next come the tools that look at neighbouring pixels or at the colour of each pi
 
 The **Color Mixer**, **Vibrance**, the scanner colour response and **Color Toning** come next, working in OKLCH on the finished tones. **Sharpening** comes after them.
 
+**Alternative Processes** (on the Color tab) prints the finished picture the way an old darkroom process would have: **Lith** (warm creamy highlights, hard black), **Cyanotype** (a blue print, with Bleach and Tannin toning) or **Sabattier** (a flash during development: light tones reverse and a light line is drawn along edges). It reads only the picture's brightness and gives it the process's own colour, so it replaces **Color Toning** and the Lab Look's colour (the warning icon says so); **Color Balance RGB** still works after it. It has a Mask box and can have copies. Ported from NegPy 0.71.1.
+
 ## The finishing
 
 Only now is the picture **cropped**. The histogram is measured on the cropped picture. Then come **Edge Color**, the **Vignette**, the **Watermark**, the **Border mask** and the **Border**, and last of all, the export's own resizing and output sharpening.
@@ -379,6 +381,8 @@ The **film base** is the same film on every frame, so **Find Film Base for the W
 **File > Check Roll Consistency...** reads the RAW scans in the folder and finds frames whose film base reads brighter, darker or tinted compared with the rest, meaning the light, the exposure or the white balance changed during the scan. Each is listed with how far it differs (in stops) and why. Nothing is changed; its dialog can then offer to **Even Out Roll**, with a confirmation, to bring the frames together.
 
 **File > Merge Scans...** combines an exposure bracket, or red-, green- and blue-lit scans, of one frame into one measured 16-bit scan, for scans where a single exposure cannot hold the whole range (see [[advanced-mode]]).
+
+**File > Stitch Scans...** joins overlapping scans or photos of one negative that was too big for one capture (a 120 or 4x5 frame shot in sections) into one 16-bit picture. Give the tiles in any order; they should overlap by about a fifth, with the same exposure and focus. EFAS matches them by the picture's own detail, evens the brightness between them and tells you which join is weak. Open the stitched picture like any scan.
 
 **File > Combine Photos into Colour (Trichrome)...** (also in the right-click menu when exactly three photos are selected in the filmstrip) turns three black-and-white photos of one scene, taken or scanned through a red, a green and a blue filter, into one colour picture: each photo, as you have edited it here, supplies one colour channel. The frames are lined up (a filter change moves the camera a little), the edges that lining up leaves empty are trimmed, and the result is a new 16-bit TIFF that opens in the editor. Give the three the same crop and turn, or none; the colour balance is yours to set afterwards, or tick the balance option to start from a neutral average.
 

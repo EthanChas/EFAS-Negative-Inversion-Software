@@ -507,7 +507,7 @@ class TetherWindow(QDialog):
                             ("Ctrl+Left", lambda: self._camera_step(-1, 0)), ("Ctrl+Right", lambda: self._camera_step(1, 0)), ("Ctrl+Up", lambda: self._camera_step(0, -1)), ("Ctrl+Down", lambda: self._camera_step(0, 1)),
                             ("Left", lambda: self.focus("near", "fine")), ("Right", lambda: self.focus("far", "fine")),
                             ("Shift+Left", lambda: self.focus("near", "medium")), ("Shift+Right", lambda: self.focus("far", "medium")),
-                            ("Alt+Left", lambda: self.focus("near", "coarse")), ("Alt+Right", lambda: self.focus("far", "coarse")), ("G", self.go_to_sharpest)):
+                            ("Alt+Left", lambda: self.focus("near", "coarse")), ("Alt+Right", lambda: self.focus("far", "coarse")), ("G", self.go_to_sharpest), ("J", self.hunt_sharpest)):
             QShortcut(QKeySequence(key), self, activated=action)
 
     def _button(self, text: str, tip: str, slot) -> QPushButton:
@@ -697,6 +697,14 @@ class TetherWindow(QDialog):
         self.sharpest_button.setStyleSheet("font-weight: bold;")
         self._live_buttons.append(self.sharpest_button)
         lay.addWidget(self.sharpest_button)
+        self.hunt_button = self._button("Hunt for the Sharpest Grain (J)",
+                                        "Finds the sharpest point on its own, from wherever the lens is: it sweeps the lens in small steps one way (then the other if that way only got worse), stops once the reading has "
+                                        "fallen well past the best, drives back and fine-tunes to the top of the peak. Use the camera's 10x zoom on a spot with grain, and focus roughly by hand first so the lens starts near. "
+                                        "The sharpness meter was tuned on film scans at 1:1",
+                                        self.hunt_sharpest)
+        self.hunt_button.setStyleSheet("font-weight: bold;")
+        self._live_buttons.append(self.hunt_button)
+        lay.addWidget(self.hunt_button)
         self.corner_label = _hint("")
         lay.addWidget(self.corner_label)
         lay.addWidget(_hint("Left and Right drive the lens (fine; Shift for medium, Alt for coarse). Go past the sharpest spot and back: the meter peaks there, and the lens can be driven back to that point by itself (G). Click the picture to measure sharpness where you click."))
@@ -1223,6 +1231,19 @@ class TetherWindow(QDialog):
         session = self.session
         self.focus_note.setText("Going back to the sharpest point...")
         job = JobWorker(lambda: session.go_to_sharpest(say=lambda text: self._focus_say.emit(text)))
+        job.done.connect(self._sharpest_reached)
+        job.failed.connect(self._focus_failed)
+        self._focus_job = job
+        job.start()
+
+    def hunt_sharpest(self) -> None:
+        """Find the sharpest point on its own: sweep the lens one way, then the other if it must, then go back to the top of the peak and fine-tune (TetherSession.hunt_sharpest). Best at the
+        camera's 10x zoom on a spot with grain."""
+        if self._state != "live" or self.session is None or (self._focus_job is not None and self._focus_job.isRunning()):
+            return
+        session = self.session
+        self.focus_note.setText("Hunting for the sharpest point...")
+        job = JobWorker(lambda: session.hunt_sharpest(say=lambda text: self._focus_say.emit(text)))
         job.done.connect(self._sharpest_reached)
         job.failed.connect(self._focus_failed)
         self._focus_job = job

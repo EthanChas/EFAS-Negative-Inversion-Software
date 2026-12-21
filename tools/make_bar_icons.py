@@ -1,4 +1,4 @@
-"""Make the PNG files for the buttons under the picture (Reset, Peaking, Zones, HQ, Before & After, Grain focuser loupe): python tools/make_bar_icons.py
+"""Make the PNG files for the buttons under the picture (Reset, Peaking, Zones, HQ, Before & After, Grain focuser loupe, the mask buttons): python tools/make_bar_icons.py
 
 The program never draws these: it loads the .png files this script writes into the symbols folder (see desktop/view/panel_icons.py, `file_icon`). This is only the
 author's tool, like tools/export_symbols.py; run it again after changing a glyph, then look at the PNGs. Each icon is written twice: `bar-<name>.png` with a dark glyph (for light
@@ -121,7 +121,15 @@ def glyph_hist_mini(d, c):
     d.line([(u(4.6), u(17.4)), (u(8.4), u(14.2)), (u(11.0), u(16.2)), (u(14.2), u(13.8))], fill=c, width=round(u(1.4)), joint="curve")     # a hint of the picture below
 
 
-ICONS = {"reset": glyph_reset, "peaking": glyph_peaking, "zones": glyph_zones, "hq": glyph_hq, "split": glyph_split, "loupe": glyph_loupe, "mask-brush": glyph_mask_brush, "mask-gradient": glyph_mask_gradient, "hist-mini": glyph_hist_mini}
+def glyph_mask_show(d, c):
+    """The picture with a mask on it: a framed picture, a solid shape where the mask lets the module act and a faint halo for its feathered edge (the button in a module's header that shows the mask)."""
+    r = round(u(STROKE))
+    d.ellipse((u(6.0), u(5.6), u(18.8), u(18.4)), fill=c[:3] + (55,))                      # the feathered edge
+    d.ellipse((u(8.6), u(8.2), u(16.2), u(15.8)), fill=c)                                   # the mask itself
+    d.rounded_rectangle((u(2.5), u(4), u(21.5), u(20)), radius=u(2.5), outline=c, width=r)    # the picture's frame
+
+
+ICONS = {"reset": glyph_reset, "peaking": glyph_peaking, "zones": glyph_zones, "hq": glyph_hq, "split": glyph_split, "loupe": glyph_loupe, "mask-brush": glyph_mask_brush, "mask-gradient": glyph_mask_gradient, "hist-mini": glyph_hist_mini, "mask-show": glyph_mask_show}
 COLOURS = {"": (38, 38, 38, 255), "-light": (236, 236, 236, 255)}
 
 

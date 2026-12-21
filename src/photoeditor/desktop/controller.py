@@ -15,6 +15,7 @@ from ..features.aidust import logic as aidust
 from ..features.browse.logic import list_images_in_folder
 from ..features.geometry.autocrop import AUTO_STRAIGHTEN_MAX, AUTO_STRAIGHTEN_MIN, detect_frame
 from ..features.geometry.gradientcrop import detect_gradient_frame
+from ..features.geometry.aicrop import detect_ai_frame
 from ..features.densitometry import analysis as dens_analysis
 from ..features.densitometry import base as dens_base
 from ..features.densitometry import quality as dens_quality
@@ -76,6 +77,7 @@ from ..features.halation import logic as hal_logic
 from ..features.carrier import logic as carrier_logic
 from ..features.colorbalancergb import logic as cbr_logic
 from ..features.contrasteq import logic as ce_logic
+from ..features.altprocess import logic as ap_logic
 from ..features.diffuse import logic as dif_logic
 from ..features.gpu import contrasteq as gpu_contrasteq
 from ..features.gpu import diffuse as gpu_diffuse
@@ -150,7 +152,7 @@ LOOK_FIELDS = (
     "contrast", "local_contrast", "print_snap", "print_toe", "print_toe_width", "print_shoulder", "print_shoulder_width", "lab_fade", "lab_glow", "lab_by_shadows", "lab_by_mids", "lab_by_highs", "lab_gm_shadows", "lab_gm_mids", "lab_gm_highs", "lab_response", "lab_response_amount", "vibrance", "mix_hue_red", "mix_sat_red", "mix_lum_red", "mix_hue_orange", "mix_sat_orange", "mix_lum_orange", "mix_hue_yellow", "mix_sat_yellow", "mix_lum_yellow", "mix_hue_green", "mix_sat_green", "mix_lum_green", "mix_hue_aqua", "mix_sat_aqua", "mix_lum_aqua", "mix_hue_blue", "mix_sat_blue", "mix_lum_blue", "mix_hue_purple", "mix_sat_purple", "mix_lum_purple", "mix_hue_magenta", "mix_sat_magenta", "mix_lum_magenta", "tone_hue_shadows", "tone_amt_shadows", "tone_hue_mids", "tone_amt_mids", "tone_hue_highs", "tone_amt_highs", "edge_holder", "edge_bleed", "edge_dodge", "edge_reach", "edge_mask", "edge_feather", "edge_mask_color", "edge_mask_meter", "ec_tint", "ec_warmth", "ec_light", "ec_size", "ec_shape", "hal_amount", "hal_radius", "hal_threshold", "hal_warmth", "carrier_width", "carrier_rough", "carrier_corner", "carrier_flare", "gs_amount", "gs_size", "gs_midtones", "vignette", "vignette_size", "border", "border_color", "sharpen_amount", "sharpen_radius", "sharpen_masking", "sharpen_method", "film_type", "invert_r", "invert_g",
     "invert_b", "chroma_denoise", "wm_film", "wm_texture", "wm_size", "wm_position", "wm_info", "wm_camera", "wm_lens",
 )
-LOOK_FIELDS = LOOK_FIELDS + dif_logic.KEYS + teq_logic.KEYS + cbr_logic.KEYS + ce_logic.KEYS
+LOOK_FIELDS = LOOK_FIELDS + dif_logic.KEYS + teq_logic.KEYS + cbr_logic.KEYS + ce_logic.KEYS + ap_logic.KEYS
 
 
 # What Ctrl+C / Ctrl+V (Copy Settings / Paste Settings) carry over and a look preset does not: as in darktable, the whole edit of the photo - its crop and turn, the conversion
@@ -472,6 +474,8 @@ class AppController(QObject):
             setattr(self.state, key, float(saved.get(key, default)))
         for key, default in (*dif_logic.DEFAULTS.items(), *teq_logic.DEFAULTS.items(), *cbr_logic.DEFAULTS.items(), *ce_logic.DEFAULTS.items()):
             setattr(self.state, key, float(saved.get(key, default)))
+        for key, default in ap_logic.DEFAULTS.items():
+            setattr(self.state, key, ap_logic.coerce(key, saved.get(key, default)))
         self.state.vignette = float(saved.get("vignette", 0.0))
         self.state.vignette_size = float(saved.get("vignette_size", 0.5))
         self.state.border = float(saved.get("border", 0.0))
@@ -704,6 +708,7 @@ class AppController(QObject):
         self._last_logged_carrier = self._carrier_values()
         self._last_logged_gs = self._gs_values()
         self._last_logged_dif = self._dif_values()
+        self._last_logged_ap = self._ap_values()
         self._last_logged_ce = self._ce_values()
         self.state.teq_show_mask = False
         self._last_logged_teq = self._teq_values()
@@ -1747,6 +1752,31 @@ class AppController(QObject):
             speeds = ", ".join(f"{n} {now[k]:+.2f}" for n, k in (("1st", "dif_first"), ("2nd", "dif_second"), ("3rd", "dif_third"), ("4th", "dif_fourth")) if now[k])
             self._log(f"Diffuse or sharpen: {int(now['dif_iterations'])} iterations, radius {now['dif_radius']:.0f} px" + (f", speeds {speeds}" if speeds else ""))
 
+    # ------------------------------------------------------------ Alternative Processes (NegPy's Lith, Cyanotype and Sabattier)
+    def _ap_values(self) -> dict:
+        return {k: getattr(self.state, k) for k in ap_logic.KEYS}
+
+    def preview_altprocess(self, values: dict) -> None:
+        if self.state.preview_rgb is None:
+            return
+        for key in ap_logic.KEYS:
+            if key in values:
+                setattr(self.state, key, ap_logic.coerce(key, values[key]))
+        self._preview(LIVE_OTHER_METHODS)
+
+    def set_altprocess(self, values: dict) -> None:
+        """Alternative Processes: Lith, Cyanotype or Sabattier (black and white film only; nothing happens while the process is None)."""
+        if self.state.preview_rgb is None:
+            return
+        for key in ap_logic.KEYS:
+            if key in values:
+                setattr(self.state, key, ap_logic.coerce(key, values[key]))
+        self._settle()
+        now = self._ap_values()
+        if now != self._last_logged_ap:
+            self._last_logged_ap = now
+            self._log(f"Alternative process: {ap_logic.PROCESS_LABELS.get(now['ap_process'], now['ap_process'])}")
+
     # ------------------------------------------------------------ Contrast Equalizer (darktable's)
     def _ce_values(self) -> dict:
         return {k: getattr(self.state, k) for k in ce_logic.KEYS}
@@ -1837,7 +1867,7 @@ class AppController(QObject):
         if s.preview_rgb is None:
             return None
         base = self._render_base()
-        params = dataclasses.replace(EditParams.from_state(s), **{k: 0.0 for k in teq_logic.BANDS}, **cbr_logic.DEFAULTS, **dif_logic.DEFAULTS, **ce_logic.DEFAULTS)
+        params = dataclasses.replace(EditParams.from_state(s), **{k: 0.0 for k in teq_logic.BANDS}, **cbr_logic.DEFAULTS, **dif_logic.DEFAULTS, **ce_logic.DEFAULTS, **ap_logic.DEFAULTS)
         _image, received, _stats, _overlay = self._renderer.render(base, params, self._token(), base.shape[1], None, want_stats=False, overlay=False, flatfield=self._ff)
         return teq_logic.mask_stats(received, self._teq_values())
 
@@ -3705,6 +3735,8 @@ class AppController(QObject):
             parts.append("diffuse or sharpen")
         if not ce_logic.is_neutral(self._ce_values()):
             parts.append("contrast equalizer")
+        if not ap_logic.is_neutral(self._ap_values()):
+            parts.append("alternative process")
         if not teq_logic.is_neutral(self._teq_values()):
             parts.append("tone equalizer")
         if not cbr_logic.is_neutral(self._cbr_values()):
@@ -3868,6 +3900,7 @@ class AppController(QObject):
             **{k: getattr(s, k) for k in teq_logic.KEYS},
             **{k: getattr(s, k) for k in cbr_logic.KEYS},
             **{k: getattr(s, k) for k in ce_logic.KEYS},
+            **{k: getattr(s, k) for k in ap_logic.KEYS},
             metering=s.metering,
             vignette=s.vignette,
             vignette_size=s.vignette_size,
@@ -4002,6 +4035,7 @@ class AppController(QObject):
             **self._teq_values(),
             **self._cbr_values(),
             **self._ce_values(),
+            **self._ap_values(),
             "vignette": s.vignette,
             "vignette_size": s.vignette_size,
             "border": s.border,
@@ -4082,7 +4116,7 @@ class AppController(QObject):
             setattr(self.state, key, default)
         for key, default in gs_logic.DEFAULTS.items():
             setattr(self.state, key, default)
-        for key, default in (*dif_logic.DEFAULTS.items(), *teq_logic.DEFAULTS.items(), *cbr_logic.DEFAULTS.items(), *ce_logic.DEFAULTS.items()):
+        for key, default in (*dif_logic.DEFAULTS.items(), *teq_logic.DEFAULTS.items(), *cbr_logic.DEFAULTS.items(), *ce_logic.DEFAULTS.items(), *ap_logic.DEFAULTS.items()):
             setattr(self.state, key, default)
         self.state.vignette, self.state.vignette_size, self.state.border, self.state.border_color = 0.0, 0.5, 0.0, "white"
         self.state.metering = Metering()
@@ -4143,6 +4177,10 @@ class AppController(QObject):
         """The frame in `img` the way the given auto crop method finds it, for an upright (already straightened) picture."""
         if method == "gradient":
             return detect_gradient_frame(img, max_skew=0.0)
+        if method == "ai":
+            from ..features.settings import logic as _settings
+
+            return detect_ai_frame(img, max_skew=0.0, keep_sprockets=bool(_settings.get("ai_crop_keep_sprockets")))
         return detect_frame(img)
 
     def auto_crop(self, straighten: bool = True, method: str = "color") -> bool:
@@ -4151,10 +4189,17 @@ class AppController(QObject):
         if s.preview_rgb is None or s.pre_crop_rgb is None:
             return False
         gradient = method == "gradient"
-        name = "Gradient border crop" if gradient else "Auto crop"
+        name = {"gradient": "Gradient border crop", "ai": "AI crop"}.get(method, "Auto crop")
         if gradient:
             def detect(img, upright=False):
                 return detect_gradient_frame(img, max_skew=0.0 if (upright or not straighten) else AUTO_STRAIGHTEN_MAX)
+        elif method == "ai":
+            from ..features.settings import logic as _settings
+
+            keep = bool(_settings.get("ai_crop_keep_sprockets"))     # the Crop panel's "Keep sprockets" box (off: crop to the frame only)
+
+            def detect(img, upright=False):
+                return detect_ai_frame(img, max_skew=0.0 if (upright or not straighten) else AUTO_STRAIGHTEN_MAX, keep_sprockets=keep)
         else:
             def detect(img, upright=False):
                 return detect_frame(img)
@@ -4188,7 +4233,7 @@ class AppController(QObject):
         self._auto_run = {"method": method, "rotation": s.fine_rotation, "rect": rect}
         self.auto_adjust_available.emit(True)
         self.reverted.emit()
-        self.notice.emit(("Gradient-cropped" if gradient else "Auto-cropped") + (f" and straightened {straightened:+.1f}\u00b0" if straightened is not None else ""))
+        self.notice.emit({"gradient": "Gradient-cropped", "ai": "AI-cropped"}.get(method, "Auto-cropped") + (f" and straightened {straightened:+.1f}\u00b0" if straightened is not None else ""))
         return True
 
     def _apply_detected_defaults(self) -> None:
@@ -4283,7 +4328,7 @@ class AppController(QObject):
         self._last_logged_local = entry.local_contrast
         s.print_snap, s.print_toe, s.print_toe_width, s.print_shoulder, s.print_shoulder_width = (
             entry.print_snap, entry.print_toe, entry.print_toe_width, entry.print_shoulder, entry.print_shoulder_width)
-        for key in (*lab_look_logic.ALL_KEYS, *color_mix_logic.KEYS, *edge_logic.KEYS, *ec_logic.KEYS, *hal_logic.KEYS, *carrier_logic.KEYS, *gs_logic.KEYS, *dif_logic.KEYS, *teq_logic.KEYS, *cbr_logic.KEYS, *ce_logic.KEYS):
+        for key in (*lab_look_logic.ALL_KEYS, *color_mix_logic.KEYS, *edge_logic.KEYS, *ec_logic.KEYS, *hal_logic.KEYS, *carrier_logic.KEYS, *gs_logic.KEYS, *dif_logic.KEYS, *teq_logic.KEYS, *cbr_logic.KEYS, *ce_logic.KEYS, *ap_logic.KEYS):
             setattr(s, key, getattr(entry, key))
         self._last_logged_print = self._print_values()
         s.vignette, s.vignette_size, s.border, s.border_color = entry.vignette, entry.vignette_size, entry.border, entry.border_color
@@ -5661,7 +5706,7 @@ class AppController(QObject):
             EditParams.from_state(s),
             exposure_ev=0.0, tone_curve_points=tuple(tuple(p) for p in DEFAULT_POINTS), tone_curve_red=tuple(DEFAULT_POINTS), tone_curve_green=tuple(DEFAULT_POINTS), tone_curve_blue=tuple(DEFAULT_POINTS), saturation=0.0, temperature=0.0, tint=0.0, shadows=0.0,
             highlights=0.0, sharpen_amount=0.0, dust_auto=False, scratch_lines=(), heal_strokes=(), clone_strokes=(), ai_dust=False, contrast=0.0,
-            chroma_denoise=0.0, local_contrast=0.0, print_snap=0.0, print_toe=0.0, print_shoulder=0.0, **lab_look_logic.ALL_DEFAULTS, **color_mix_logic.DEFAULTS, **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **gs_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS, vignette=0.0, border=0.0, wm_film="off", wm_info=False, crop_rect=None,
+            chroma_denoise=0.0, local_contrast=0.0, print_snap=0.0, print_toe=0.0, print_shoulder=0.0, **lab_look_logic.ALL_DEFAULTS, **color_mix_logic.DEFAULTS, **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **gs_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS, **ap_logic.DEFAULTS, vignette=0.0, border=0.0, wm_film="off", wm_info=False, crop_rect=None,
             rotation_quarter_turns=0, flip_h=False, flip_v=False, fine_rotation=0.0, distortion=0.0, keystone_v=0.0, keystone_h=0.0,
         )
         scanned = self._negative_base()
@@ -5940,7 +5985,7 @@ class AppController(QObject):
         params = dataclasses.replace(
             EditParams.from_state(s), crop_rect=None, rotation_quarter_turns=0, flip_h=False, flip_v=False, fine_rotation=0.0, distortion=0.0, keystone_v=0.0, keystone_h=0.0,
             dust_auto=False, scratch_lines=(), heal_strokes=(), clone_strokes=(), ai_dust=False, vignette=0.0, border=0.0, wm_film="off", wm_info=False, marks=Marks(), scan_width=0,
-            **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS,
+            **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS, **ap_logic.DEFAULTS,
         )
         params = dataclasses.replace(params, metering=dataclasses.replace(params.metering, rect=None))   # (the patch is its own picture: the film base is read from it)
         off = dataclasses.replace(params, sharpen_amount=0.0, chroma_denoise=0.0, local_contrast=0.0, gs_amount=0.0)
@@ -5972,7 +6017,7 @@ class AppController(QObject):
             exposure_ev=0.0, tone_curve_points=tuple(tuple(p) for p in DEFAULT_POINTS), tone_curve_red=tuple(DEFAULT_POINTS), tone_curve_green=tuple(DEFAULT_POINTS), tone_curve_blue=tuple(DEFAULT_POINTS),
             saturation=0.0, temperature=0.0, tint=0.0, shadows=0.0, highlights=0.0, sharpen_amount=0.0,
             dust_auto=False, scratch_lines=(), heal_strokes=(), clone_strokes=(), ai_dust=False, contrast=0.0, chroma_denoise=0.0, local_contrast=0.0,
-            print_snap=0.0, print_toe=0.0, print_shoulder=0.0, **lab_look_logic.ALL_DEFAULTS, **color_mix_logic.DEFAULTS, **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **gs_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS,
+            print_snap=0.0, print_toe=0.0, print_shoulder=0.0, **lab_look_logic.ALL_DEFAULTS, **color_mix_logic.DEFAULTS, **edge_logic.DEFAULTS, **ec_logic.DEFAULTS, **hal_logic.DEFAULTS, **carrier_logic.DEFAULTS, **gs_logic.DEFAULTS, **dif_logic.DEFAULTS, **teq_logic.DEFAULTS, **cbr_logic.DEFAULTS, **ce_logic.DEFAULTS, **ap_logic.DEFAULTS,
             vignette=0.0, border=0.0 if not keep_frame else EditParams.from_state(self.state).border,
             wm_film="off", wm_info=False,
         )

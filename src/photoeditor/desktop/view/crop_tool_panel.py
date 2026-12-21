@@ -1,6 +1,7 @@
 from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QWidget
 
+from ...features.geometry import aicrop as ai_crop
 from ...features.geometry.guides import GUIDE_LABELS, ORIENTATION_COUNT, CropGuide
 from ...features.geometry.logic import DISTORTION_LIMIT, FINE_ROTATION_LIMIT
 from ...theme.tokens import THEME
@@ -47,6 +48,7 @@ class CropToolPanel(CollapsiblePanel):
     crop_cleared = pyqtSignal()
     auto_crop_requested = pyqtSignal()
     gradient_crop_requested = pyqtSignal()
+    ai_crop_requested = pyqtSignal()
     straighten_tool_toggled = pyqtSignal(bool)
     corners_tool_toggled = pyqtSignal(bool)
     auto_adjust_changed = pyqtSignal(float, float)
@@ -136,7 +138,24 @@ class CropToolPanel(CollapsiblePanel):
         )
         gradient_btn.clicked.connect(self.gradient_crop_requested)
         body.addWidget(gradient_btn)
-        adjust_tip = "Nudge the result of the Auto Crop or Gradient Border Crop you just ran. Double-click a slider to put it back to 0."
+        if ai_crop.available():
+            ai_btn = QPushButton("AI Crop && Rotate")
+            ai_btn.setToolTip(
+                "A small neural network, trained on crops made by hand in EFAS, finds the negative (the frame plus a thin edge of the border for sampling), levels it and crops to it. "
+                "It sees the whole picture at once, so it copes where the colour or the edge methods lose the frame: a dark sky against a dark rebate, a tilted holder, "
+                "a neighbouring frame in view."
+            )
+            ai_btn.clicked.connect(self.ai_crop_requested)
+            body.addWidget(ai_btn)
+            from ...features.settings import logic as _app_settings
+
+            keep = QCheckBox("Keep sprockets")
+            keep.setToolTip("Off (default): the AI crop goes to the frame only, pulled in past any row of sprocket holes or holder notches it would take in. "
+                            "On: it keeps what the network drew, the frame plus a thin edge of the border.")
+            keep.setChecked(bool(_app_settings.get("ai_crop_keep_sprockets")))
+            keep.toggled.connect(lambda on: _app_settings.save({"ai_crop_keep_sprockets": bool(on)}))
+            body.addWidget(keep)
+        adjust_tip = "Nudge the result of the Auto Crop, Gradient Border Crop or AI Crop you just ran. Double-click a slider to put it back to 0."
         self._auto_margin = SliderRow("Crop", min_value=-AUTO_MARGIN_LIMIT, max_value=AUTO_MARGIN_LIMIT, reset_value=0.0, decimals=1, step=0.1)
         self._auto_margin.setToolTip(adjust_tip + "\nPositive crops in more from every side, negative lets more of the picture in (percent of the crop).")
         self._auto_rotate = SliderRow("Rotate", min_value=-AUTO_ROTATE_LIMIT, max_value=AUTO_ROTATE_LIMIT, reset_value=0.0, decimals=1, step=0.1)

@@ -2,6 +2,10 @@
 
 Retouch is darktable's retouch module (5.4) ported to EFAS, **alongside** the Dust & Scratches tools, which are unchanged. Shapes are drawn on the picture (the [masks](masks.md)); each shape has an **algorithm** and a **wavelet scale**.
 
+## The (?) help
+
+The **?** in Retouch's header opens a help window in sections: the **name**, a **short description**, **when it is used** and **why it is used**, each short and with real examples (a dust speck, a pimple, a bin in a street photo). Under them a button opens the **Advanced** part: the four tools and the shortcuts, how the wavelet scales work with a real case, the equations of the decomposition and of Heal, how a shape is blended, and a graph of how much of a pattern each layer holds by its size in pixels. The words and the graph's numbers are in `features/modulehelp/logic.py`, the window in `desktop/view/module_help_dialog.py`. Only Retouch has it so far; a module without an entry keeps its single block of help text. To give another module sections, add a `ModuleHelp` to `HELP` there, under the module's title.
+
 ## The panel (as darktable lays it out)
 
 - **sharp corners**: while you draw a path (smooth nodes by default), **Shift+click** puts a sharp corner (Ctrl+click does too); Shift+click on a node of a path you have drawn switches it between smooth and sharp. In Retouch, plain Shift+click used to set the clone source: while drawing a *path* that is now **Alt+click** (relative to each shape) and **Ctrl+Alt+click** (one spot for all); circles, ellipses and brushes keep Shift+click.

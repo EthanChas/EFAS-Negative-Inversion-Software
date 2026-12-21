@@ -37,5 +37,6 @@ Rule (Coding Standard, "EFAS icons"): every icon is a PNG in this folder, loaded
 | `bar-zones.png` | the same | Zones: a strip of black, middle grey and light |
 | `bar-hq.png` | the same | HQ: the letters in a frame |
 | `bar-split.png` | the same | Before & After: a framed picture with a divider, the Before half shaded |
+| `mask-show.png` | the header of every module that has a Mask box | Show the mask: a framed picture with a round mask and its feathered edge (darktable's mask toggle; shown while the module's mask is on) |
 
 The older icons in `src/photoeditor/assets/icon` (Lucide `.svg` files, recoloured by the theme) and the ones drawn in `icons.py` / `bevel_widgets.py` are not converted yet: the rule applies to every icon, so they are open items.

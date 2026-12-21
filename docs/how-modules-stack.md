@@ -42,6 +42,7 @@ What it looks for now (`src/photoeditor/features/modconflicts/logic.py`; each ru
 
 - **More than one dust finder on.** Any two of **Auto Dust Removal**, **AI Dust Detection**, **Dust Guard** and **Film Dust**. Each finds and repairs dust its own way, so a mark is repaired more than once; see [the dust page](dust-modules.md): "use one at a time". **Infrared Dust** is not counted, because it only repairs what the scanner's infrared channel says and works alongside the others.
 - **A minilab scanner's colour twice.** **Lab Look > Scanner colour** (Frontier, Noritsu, Pakon or Crystal Archive) with a Scanner colour above None, while the **Noritsu look** conversion, or the print stock **Digital (Frontier)** or **Digital (Pakon)**, is already that scanner's look (or **Crystal Archive** paper with the print stock Fujicolor Crystal Archive). Set the Scanner colour to None, or pick another conversion or stock.
+- **An alternative process over a colour.** **Alternative Processes** (Lith, Cyanotype or Sabattier) with **Color Toning**, the **Lab Look > Scanner colour**, or the Lab Look's **Balance by tone** on. The process prints the picture again from its brightness alone and gives it the colour of its own paper, sensitizer or silver, so whatever tint those modules gave the print is replaced. Tint the print with **Color Balance RGB** instead: it works after the process and is not counted. See [the alternative processes page](alt-processes.md).
 
 ## Keeping track of what you have changed
 

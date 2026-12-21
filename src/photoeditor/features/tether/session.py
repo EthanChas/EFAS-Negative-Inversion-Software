@@ -17,6 +17,7 @@ from .backend import CameraBackend, TetherError
 # how a press of each coarseness drives the lens: (the size of one step, 1 finest to 3 coarsest, and how many steps are sent). One step can be smaller than the picture's own
 # noise, so a move you can see takes several; the counts suit a macro lens on a copy stand and are a starting point for others.
 FOCUS_MOVES = {"fine": (1, 1), "medium": (2, 5), "coarse": (3, 15)}
+HUNT_LADDER = ((2, 2), (2, 5))   # the steps the automatic hunt sweeps with (size, count): small first, because the grain meter has a narrow peak that a big step jumps over; the larger only on a flat stretch (the biggest size is not used: it can run the lens into its end stop, which spoils the count)
 HISTORY = 240
 CAMERAS = (("practice", "Practice camera (no camera needed)"), ("canon", "Canon camera (Canon's EDSDK, over USB)"))
 
@@ -273,6 +274,62 @@ class TetherSession:
             return focusreturn.FocusReturn(True, f"At the sharpest point: {min(share, 1.0) * 100:.0f}% of the best reading recorded.", share)
         return focusreturn.FocusReturn(False, f"Only {share * 100:.0f}% of the best reading recorded. The lens may have been turned by hand, or the film, light or exposure changed since: "
                                               "drive through the sharp spot again and press this once more.", share)
+
+    def hunt_sharpest(self, say=None, settle_s: float = 0.35, max_moves: int = 24) -> focusreturn.FocusReturn:
+        """Find the sharpest point on its own, from wherever the lens is: drive the lens one way in small steps while the reading climbs, stop once it has fallen well past the best (to
+        under 60% of it), and if the first way never beat where it began, do the same the other way. Every reading is filed under the lens count as it goes, so the sweep has a peak in it,
+        and then `go_to_sharpest` drives back to the top and fine-tunes to it. A flat reading (nothing to focus on, or a long way out) is met with bigger steps. `say(text)` is told how it is
+        going. Never raises for a lens that cannot get there: the result says what happened."""
+        say = say or (lambda _t: None)
+        self.reset_best()
+        start = self._fresh(3, settle_s)
+        if start is None:
+            return focusreturn.FocusReturn(False, "No live picture came: check the camera is showing one.")
+        level = 0
+        passed = False
+        best = start
+        everything = [start]
+        home = self.lens._key()                 # the lens count where the hunt began: the way back is the exact steps that undo the difference, whatever step sizes were used
+        for phase, direction in enumerate(("far", "near")):
+            say("Hunting for the sharpest point..." if phase == 0 else "Trying the other way...")
+            moved = 0
+            readings = [start]
+            for _ in range(max_moves):
+                self._drive(direction, *HUNT_LADDER[level])
+                moved += 1
+                reading = self._fresh(2, settle_s)
+                if reading is None:
+                    return focusreturn.FocusReturn(False, "No live picture came while hunting: check the camera is still showing one.")
+                readings.append(reading)
+                everything.append(reading)
+                best = max(best, reading)
+                if best > 1e-9 and reading < 0.6 * best and (best > 1.05 * start or phase == 1 or moved >= 2):
+                    passed = True
+                    break
+                top = max(readings)
+                flat = len(readings) >= 4 and top > 1e-9 and (top - min(readings)) / top < focusreturn.FLAT
+                plateau = float(np.median(readings[:4]))
+                if flat and level < len(HUNT_LADDER) - 1:
+                    level += 1                  # nothing to tell at this step size: bigger steps
+                    readings = readings[-1:]
+                elif flat and len(readings) >= 6:
+                    break                       # still nothing at the biggest steps: this way has no picture to focus on
+                elif level and reading > 1.15 * plateau:
+                    level = 0                   # the reading is climbing: small steps again, so the narrow peak is not jumped over
+                if moved >= 3 and best <= 1.05 * start and phase == 0 and reading < 0.85 * start:
+                    break                       # this way only gets worse: the top is the other way (or here)
+            if passed and best > 1.05 * start:
+                break                           # the first way had a peak in it: that is enough
+            if phase == 0:
+                self._drive_by(self.lens.difference_to(home))     # back to where it began before the other way
+                level = 0
+                passed = False
+        if best <= 1e-9:
+            return focusreturn.FocusReturn(False, "The readings were all zero (nothing in the measured square to focus on). Click the picture on a detailed spot and try again.")
+        if best < 1.25 * float(np.median(everything)):
+            return focusreturn.FocusReturn(False, "It did not find a clear sharp point: no reading stood out from the rest. Click the picture on a detailed spot (grain at 10x zoom), check the film is lit and in view, focus roughly by hand so the lens starts nearer, and try again.")
+        say("Going to the sharpest point...")
+        return self.go_to_sharpest(say=say, settle_s=settle_s)
 
     def next_frame_number(self) -> int:
         return naming.next_frame(self.folder, self.prefix)

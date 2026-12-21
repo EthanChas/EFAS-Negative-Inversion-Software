@@ -73,6 +73,8 @@ BY_ID = {a.id: a for a in ACTIONS}
 DEFAULT_BINDINGS: dict[str, str] = {a.id: a.default for a in ACTIONS}
 RATING_IDS = tuple(f"rating_{n}" for n in range(6))
 FIXED_KEYS: tuple[tuple[str, str, str], ...] = (
+    ("Viewing", "Middle click", "Zoom to 100% on the spot you click, and back to fit (drag with the middle button to move the picture)"),
+    ("Viewing", "Esc", "Throw away what is half drawn, then put the current brush or tool down (the crop, a dropper, the mask tool...)"),
     ("Views", "Arrows", "Move through the grid"),
     ("Views", "Enter", "Open the photo in the editor"),
     ("Views", "Ctrl+wheel", "Thumbnail size"),

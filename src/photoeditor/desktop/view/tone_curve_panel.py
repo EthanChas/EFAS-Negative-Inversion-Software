@@ -172,6 +172,9 @@ class ToneCurveToolPanel(CollapsiblePanel):
         self.deactivate_eyedropper()
 
     # ------------------------------------------------------------ the picture probe and the pickers
+    def eyedropper_active(self) -> bool:
+        return self._eyedropper_btn.isChecked() or any(b.isChecked() for b in self._picker_buttons.values())
+
     def deactivate_eyedropper(self) -> None:
         """Put the eyedropper and any armed point picker away."""
         self._eyedropper_btn.setChecked(False)

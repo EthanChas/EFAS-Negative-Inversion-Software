@@ -28,12 +28,15 @@ class SegmentedControl(QWidget):
     currentIndexChanged = pyqtSignal(int)
     SLIDE_MS = 170
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(self, parent: QWidget | None = None, padding: int = 8):
+        """`padding` is the room either side of each segment's text, in pixels: a row of long names takes less to fit a narrow panel."""
         super().__init__(parent)
+        self._padding = padding
         row = QHBoxLayout(self)
         row.setContentsMargins(2, 2, 2, 2)
         row.setSpacing(0)
         self._buttons: list[QPushButton] = []
+        self._full: list[str] = []
         self._data: list = []
         self._index = -1
         self._from = QRectF()        # the highlight's place when the slide began and where it ends: the highlight is drawn between the two
@@ -51,12 +54,14 @@ class SegmentedControl(QWidget):
 
     def _restyle(self) -> None:
         """The segments are flat text over the track: only the track and the highlight are drawn, by this widget."""
-        self.setStyleSheet(f"#segmented QPushButton {{ background: transparent; border: none; padding: 3px 8px; color: {THEME.text_secondary}; }}"
+        self.setStyleSheet(f"#segmented QPushButton {{ background: transparent; border: none; padding: 3px {self._padding}px; color: {THEME.text_secondary}; }}"
                            f"#segmented QPushButton:checked {{ color: {THEME.on_accent}; font-weight: bold; }}"
                            f"#segmented QPushButton:hover:!checked {{ color: {THEME.text_primary}; }}")
 
-    def addItem(self, text: str, data=None, color: str | None = None, tip: str = "") -> None:
+    def addItem(self, text: str, data=None, color: str | None = None, tip: str = "", full: str | None = None) -> None:
+        """`text` is what the segment shows; `full` (when it is shorter than the choice's whole name) is what itemText answers, as a combo box's item text would."""
         button = QPushButton(text)
+        self._full.append(full or text)
         button.setCheckable(True)
         button.setFlat(True)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -151,7 +156,7 @@ class SegmentedControl(QWidget):
         return len(self._buttons)
 
     def itemText(self, index: int) -> str:
-        return self._buttons[index].text()
+        return self._full[index]
 
     def itemData(self, index: int):
         return self._data[index]

@@ -20,6 +20,7 @@ from .peaking_slider import PeakingSlider
 _PLACEHOLDER_TEXT = "No image open.\nUse File → Open Image... to get started."
 _NO_MAX = 16777215
 _MIN_ZOOM = 0.05
+_MIDDLE_CLICK_SLOP = 4      # pixels a middle-button press may move and still be a click
 _MAX_ZOOM = 8.0
 _ZOOM_STEP = 0.9
 _CROP_HANDLE_RADIUS = 8
@@ -65,6 +66,7 @@ class _ImageLabel(QLabel):
     pixel_picked = pyqtSignal(int, int, object)
     crop_requested = pyqtSignal(int, int, int, int)
     drag_moved = pyqtSignal(int, int)
+    middle_clicked = pyqtSignal(object)      # a middle-button click that did not drag: the point of the picture it was on (QPointF, in the label)
     proof_picked = pyqtSignal(int, int)
     stroke_completed = pyqtSignal(object)
     tool_clicked = pyqtSignal(float, float)
@@ -89,6 +91,8 @@ class _ImageLabel(QLabel):
         self._scale = 1.0
         self._dragging = False
         self._drag_last_pos = None
+        self._mid_origin = None
+        self._mid_moved = False
         self._pick_mode = False
         self._pick_cursor: QCursor | None = None
         self._crop_mode = False
@@ -927,10 +931,12 @@ class _ImageLabel(QLabel):
             self.update()
             event.accept()
             return
-        if event.button() == Qt.MouseButton.MiddleButton and self._pixels is not None and (self._tool is not None or self._err_tool is not None or self._mask_active()):
+        if event.button() == Qt.MouseButton.MiddleButton and self._pixels is not None:
             self._dragging = True
             self._drag_button = Qt.MouseButton.MiddleButton
             self._drag_last_pos = event.globalPosition()
+            self._mid_origin = event.position()       # a middle click that does not move zooms (like darktable's); dragging with it pans
+            self._mid_moved = False
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton and self._pick_mode:
@@ -1073,6 +1079,10 @@ class _ImageLabel(QLabel):
 
         if self._dragging:
             pos = event.globalPosition()
+            if self._drag_button == Qt.MouseButton.MiddleButton and not self._mid_moved:
+                if (event.position() - self._mid_origin).manhattanLength() <= _MIDDLE_CLICK_SLOP:
+                    return                 # (still a click: a hand's tremor must not pan the picture or stop it zooming)
+                self._mid_moved = True
             dx = pos.x() - self._drag_last_pos.x()
             dy = pos.y() - self._drag_last_pos.y()
             self._drag_last_pos = pos
@@ -1158,6 +1168,8 @@ class _ImageLabel(QLabel):
             return
         if event.button() == self._drag_button and self._dragging:
             self._dragging = False
+            if event.button() == Qt.MouseButton.MiddleButton and not self._mid_moved:
+                self.middle_clicked.emit(self._mid_origin)
             if self._tool is not None:
                 self.setCursor(Qt.CursorShape.BlankCursor)
             elif self._err_tool is not None:
@@ -1429,6 +1441,7 @@ class ImageView(QWidget):
         self._label.pixel_picked.connect(self.pixel_picked)
         self._label.crop_requested.connect(self.crop_requested)
         self._label.drag_moved.connect(self._on_drag_moved)
+        self._label.middle_clicked.connect(self._on_middle_click)
         self._label.stroke_completed.connect(self.stroke_completed)
         self._label.proof_picked.connect(self.proof_picked)
         self._label.tool_clicked.connect(self.tool_clicked)
@@ -1710,14 +1723,50 @@ class ImageView(QWidget):
         self._zoom = 1.0
         self._apply_zoom()
 
-    def toggle_fit_100(self) -> None:
-        """The Z key: fit to the window, or - when already fitted - the image's actual pixels (100%)."""
+    def toggle_fit_100(self, anchor=None) -> None:
+        """The Z key: fit to the window, or - when already fitted - the image's actual pixels (100%). `anchor` (a point of the picture, in the label's own pixels: the middle click's) puts that
+        spot in the middle of the window when it zooms in, as darktable's middle click does."""
         if self._pixmap is None:
             return
         if abs(self._zoom - 1.0) < 1e-3:
+            fx = fy = 0.5
+            if anchor is not None and self._label.width() > 0 and self._label.height() > 0:
+                fx = min(max(anchor.x() / self._label.width(), 0.0), 1.0)
+                fy = min(max(anchor.y() / self._label.height(), 0.0), 1.0)
             self.set_zoom_percent(100)
+            viewport = self._scroll.viewport().size()
+            self._scroll.horizontalScrollBar().setValue(int(fx * self._label.width() - viewport.width() / 2))
+            self._scroll.verticalScrollBar().setValue(int(fy * self._label.height() - viewport.height() / 2))
         else:
             self.reset_zoom()
+
+    def _on_middle_click(self, point) -> None:
+        self.toggle_fit_100(point)
+
+    # ------------------------------------------------------------ what a tool has in hand (Esc puts it down)
+    def cancel_pending(self) -> bool:
+        """Esc, first: throw away what is half drawn (a brush stroke or polyline being laid, a mask shape being made) and keep the tool. True when there was something."""
+        label = self._label
+        if label._mask_active() and label._mask_tool.creation is not None and label._mask_tool.key("Escape"):
+            label.update()
+            return True
+        if label._line_tool() and label._stroke:
+            label._stroke = []
+            label.update()
+            return True
+        return False
+
+    def mask_active(self) -> bool:
+        return self._label._mask_active()
+
+    def tool_mode(self) -> str | None:
+        return self._label._tool
+
+    def pick_active(self) -> bool:
+        return bool(self._label._pick_mode)
+
+    def error_tool_active(self) -> bool:
+        return self._label._err_tool is not None
 
     def set_zoom_percent(self, percent: float) -> None:
         """A preset from the zoom dropdown - an absolute percentage of the
